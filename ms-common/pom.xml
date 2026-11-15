@@ -16,6 +16,8 @@
 
     <modules>
         <module>ms-common-types</module>
+        <module>ms-common-util</module>
+        <module>ms-common-dict</module>
     </modules>
 
 </project>

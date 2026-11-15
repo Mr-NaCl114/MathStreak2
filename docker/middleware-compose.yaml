@@ -1,0 +1,151 @@
+# =====================================================================
+# Math Streak · 完整开发环境（MySQL + Nacos + Redis + Kafka）
+# 用途：在新机器上一键复现开发环境
+#
+# 启动：
+#   docker compose -f docker/middleware-compose.yaml --env-file docker/.env up -d
+#   docker compose -f docker/middleware-compose.yaml --env-file docker/.env ps
+#
+# 停止（保留数据卷）：
+#   docker compose -f docker/middleware-compose.yaml down
+# 停止并清除数据：
+#   docker compose -f docker/middleware-compose.yaml down -v
+#
+# 初始化数据：
+#   MySQL 首次启动会执行 ${MS_INIT_DIR}/mysql/*.sql
+#   当前指向 D:/User/LC/Downloads/mathstreak-dev-data/mysql/01-schema.sql
+#
+# 端口映射（与本机既有环境一致，后端配置无需修改）：
+#   MySQL  23306   Nacos 控制台 28080 / 客户端 28848 / gRPC 29848
+#   Redis  26379   Kafka 29092
+#
+# 注意：
+#   1. 本机已有同端口的旧容器，直接 up 会冲突；迁移到新机器时使用，或先停旧容器。
+#   2. 不导出 Nacos 配置：启动后控制台为空，需自行创建命名空间并导入配置。
+#      Nacos 3.x 命名空间 ID 由服务端生成、不能指定，
+#      建议直接使用 public，并以 MS_NACOS_NAMESPACE=public 启动各服务。
+# =====================================================================
+name: mathstreak-dev
+
+services:
+  mysql:
+    image: mysql:latest
+    container_name: MathStreak-MySQL
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      # 与表定义中的 DATETIME(3) 约定一致
+      - --default-time-zone=+00:00
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MS_DB_PASSWORD:-7891919}
+      TZ: UTC
+    ports:
+      - "127.0.0.1:23306:3306"
+    volumes:
+      - ms-mysql-data:/var/lib/mysql
+      - ${MS_INIT_DIR:?请在 docker/.env 设置 MS_INIT_DIR}/mysql:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: [ "CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent" ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    restart: unless-stopped
+    networks:
+      - ms-net
+
+  nacos:
+    image: nacos/nacos-server:latest
+    container_name: MathStreak-Nacos
+    environment:
+      MODE: standalone
+      NACOS_AUTH_ENABLE: "true"
+      NACOS_AUTH_TOKEN: ${NACOS_AUTH_TOKEN}
+      NACOS_AUTH_IDENTITY_KEY: ${NACOS_AUTH_IDENTITY_KEY:-serverIdentity}
+      NACOS_AUTH_IDENTITY_VALUE: ${NACOS_AUTH_IDENTITY_VALUE:-security}
+      JVM_XMS: 256m
+      JVM_XMX: 512m
+      JVM_XMN: 128m
+    ports:
+      - "127.0.0.1:28080:8080"
+      - "127.0.0.1:28848:8848"
+      - "127.0.0.1:29848:9848"
+    volumes:
+      - ms-nacos-data:/home/nacos/data
+      - ms-nacos-logs:/home/nacos/logs
+    restart: unless-stopped
+    networks:
+      - ms-net
+
+  redis:
+    image: redis:latest
+    container_name: MathStreak-Redis
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+      - --maxmemory
+      - 512mb
+      # 全局挑战状态是权威数据，内存不足时写入失败而不是静默淘汰
+      - --maxmemory-policy
+      - noeviction
+    ports:
+      - "127.0.0.1:26379:6379"
+    volumes:
+      - ms-redis-data:/data
+    healthcheck:
+      test: [ "CMD", "redis-cli", "ping" ]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+    networks:
+      - ms-net
+
+  kafka:
+    image: apache/kafka:latest
+    container_name: MathStreak-Kafka
+    environment:
+      # KRaft 单节点：broker + controller 同进程
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      # 对外通告宿主端口，否则宿主机客户端会拿到容器内地址而连接失败
+      KAFKA_ADVERTISED_LISTENERS: ${MS_KAFKA_ADVERTISED:-PLAINTEXT://localhost:29092}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_CLUSTER_ID: mathstreak-kraft-cluster
+    ports:
+      - "127.0.0.1:29092:9092"
+    volumes:
+      - ms-kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: [ "CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1" ]
+      interval: 15s
+      timeout: 10s
+      retries: 6
+      start_period: 30s
+    restart: unless-stopped
+    networks:
+      - ms-net
+
+volumes:
+  ms-mysql-data:
+  ms-nacos-data:
+  ms-nacos-logs:
+  ms-redis-data:
+  ms-kafka-data:
+
+networks:
+  ms-net:
+    driver: bridge
