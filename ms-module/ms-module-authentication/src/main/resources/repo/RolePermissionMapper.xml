@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lods.authentication.repo.RolePermissionMapper">
+
+    <select id="selectEffectiveByRole" resultType="java.lang.String">
+        SELECT DISTINCT rp.permission_code
+        FROM ms_auth_role r
+                 JOIN ms_auth_role r2
+                      ON r2.role_level &lt;= r.role_level
+                          AND r2.deleted = 0
+                          AND r2.status = 'ACTIVE'
+                 JOIN ms_auth_role_permission rp ON rp.role_code = r2.role_code
+        WHERE r.role_code = #{roleCode}
+          AND r.deleted = 0
+          AND r.status = 'ACTIVE'
+        ORDER BY rp.permission_code
+    </select>
+
+    <select id="selectOwnByRole" resultType="java.lang.String">
+        SELECT permission_code
+        FROM ms_auth_role_permission
+        WHERE role_code = #{roleCode}
+        ORDER BY permission_code
+    </select>
+
+    <delete id="deleteByRole">
+        DELETE
+        FROM ms_auth_role_permission
+        WHERE role_code = #{roleCode}
+    </delete>
+
+    <insert id="insertBatch">
+        INSERT INTO ms_auth_role_permission (role_code, permission_code, created_at)
+        VALUES
+        <foreach collection="permissionCodes" item="code" separator=",">
+            (#{roleCode}, #{code}, UTC_TIMESTAMP(3))
+        </foreach>
+    </insert>
+
+    <update id="bumpPermissionVersionByRole">
+        UPDATE ms_auth_user
+        SET permission_version = permission_version + 1
+        WHERE role_code = #{roleCode}
+          AND deleted = 0
+    </update>
+
+</mapper>
