@@ -12,6 +12,6 @@ public class GatewayApplication {
 
     static void main(String[] args) {
         SpringApplication.run(GatewayApplication.class, args);
-        System.out.println("========================= Gateway Init Done =========================");
+        System.out.println("\n========================= Gateway Init Done =========================\n");
     }
 }

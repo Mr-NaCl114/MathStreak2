@@ -1,10 +1,12 @@
 package com.lods.authentication.interfaces.rest;
 
-import com.lods.authentication.repo.AuthRoleMapper;
+import com.lods.authentication.domain.service.RoleDomainService;
+import com.lods.authentication.infrastructure.config.AuthProperties;
+import com.lods.authentication.infrastructure.config.InfraProperties;
 import com.lods.types.response.DataResponse;
+import lombok.RequiredArgsConstructor;
 import org.apache.kafka.clients.admin.AdminClient;
 import org.apache.kafka.clients.admin.AdminClientConfig;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -23,19 +25,13 @@ import java.util.concurrent.TimeUnit;
  */
 @RestController
 @RequestMapping("/api/auth")
+@RequiredArgsConstructor
 public class SystemController {
 
-    private final AuthRoleMapper roleMapper;
+    private final RoleDomainService roleService;
     private final StringRedisTemplate redisTemplate;
-    private final String kafkaBootstrapServers;
-
-    public SystemController(AuthRoleMapper roleMapper,
-                            StringRedisTemplate redisTemplate,
-                            @Value("${spring.kafka.bootstrap-servers:127.0.0.1:29092}") String kafkaBootstrapServers) {
-        this.roleMapper = roleMapper;
-        this.redisTemplate = redisTemplate;
-        this.kafkaBootstrapServers = kafkaBootstrapServers;
-    }
+    private final InfraProperties infraProperties;
+    private final AuthProperties authProperties;
 
     @GetMapping("/ping")
     public DataResponse<Map<String, Object>> ping() {
@@ -51,7 +47,15 @@ public class SystemController {
         result.put("mysql", probe(this::probeMysql));
         result.put("redis", probe(this::probeRedis));
         result.put("kafka", probe(this::probeKafka));
+        result.put("config", probe(this::probeConfig));
         return DataResponse.success(result);
+    }
+
+    /** 只暴露配置来源，不输出任何密钥内容 */
+    private String probeConfig() {
+        return "issuer=" + authProperties.issuer()
+                + ", jwtSecret=" + (authProperties.usingFallbackSecret() ? "DEV_FALLBACK" : "NACOS")
+                + ", kafka=" + infraProperties.bootstrapServers();
     }
 
     private Map<String, Object> probe(Probe probe) {
@@ -71,7 +75,7 @@ public class SystemController {
     }
 
     private String probeMysql() {
-        Long count = roleMapper.selectCount(null);
+        Long count = roleService.countAll();
         return "ms_auth_role rows=" + count;
     }
 
@@ -86,7 +90,7 @@ public class SystemController {
 
     private String probeKafka() throws Exception {
         Properties props = new Properties();
-        props.put(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, kafkaBootstrapServers);
+        props.put(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, infraProperties.bootstrapServers());
         props.put(AdminClientConfig.REQUEST_TIMEOUT_MS_CONFIG, 5000);
         props.put(AdminClientConfig.DEFAULT_API_TIMEOUT_MS_CONFIG, 5000);
         try (AdminClient client = AdminClient.create(props)) {

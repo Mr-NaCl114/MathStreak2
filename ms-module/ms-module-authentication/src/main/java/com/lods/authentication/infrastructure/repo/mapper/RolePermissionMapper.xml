@@ -1,19 +1,36 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.lods.authentication.repo.RolePermissionMapper">
+<mapper namespace="com.lods.authentication.infrastructure.repo.RolePermissionMapper">
 
+    <!--
+      生效权限：
+        内置角色（built_in = 1）按 role_level 向上继承，只继承其它内置角色；
+        自建角色（built_in = 0）不参与继承，只有自身显式授权。
+    -->
     <select id="selectEffectiveByRole" resultType="java.lang.String">
         SELECT DISTINCT rp.permission_code
         FROM ms_auth_role r
                  JOIN ms_auth_role r2
-                      ON r2.role_level &lt;= r.role_level
-                          AND r2.deleted = 0
+                      ON r2.deleted = 0
                           AND r2.status = 'ACTIVE'
+                          AND ( (r.built_in = 1 AND r2.built_in = 1 AND r2.role_level &lt;= r.role_level)
+                             OR (r.built_in = 0 AND r2.role_code = r.role_code) )
                  JOIN ms_auth_role_permission rp ON rp.role_code = r2.role_code
         WHERE r.role_code = #{roleCode}
           AND r.deleted = 0
           AND r.status = 'ACTIVE'
         ORDER BY rp.permission_code
+    </select>
+
+    <!-- 引用了指定权限点的角色，用于删除权限点前的占用校验 -->
+    <select id="selectRolesByPermissionCodes" resultType="java.lang.String">
+        SELECT DISTINCT role_code
+        FROM ms_auth_role_permission
+        WHERE permission_code IN
+        <foreach collection="codes" item="code" open="(" separator="," close=")">
+            #{code}
+        </foreach>
+        ORDER BY role_code
     </select>
 
     <select id="selectOwnByRole" resultType="java.lang.String">

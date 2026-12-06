@@ -8,26 +8,28 @@ import com.lods.authentication.interfaces.dto.*;
 import com.lods.types.response.BaseResponse;
 import com.lods.types.response.DataResponse;
 import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
 @RestController
 @RequestMapping("/api/users")
+@RequiredArgsConstructor
 public class UserController {
 
     private final AuthApplicationService authService;
     private final PermissionAdminService adminService;
 
-    public UserController(AuthApplicationService authService,
-                          PermissionAdminService adminService) {
-        this.authService = authService;
-        this.adminService = adminService;
-    }
-
     @GetMapping("/me")
     public DataResponse<MeResponse> me() {
         return DataResponse.success(authService.me(AuthContext.get()));
+    }
+
+    /** 当前身份可见的页面：后端只给可见性，前端据此决定菜单与页签 */
+    @GetMapping("/me/pages")
+    public DataResponse<List<PageResponse>> myPages() {
+        return DataResponse.success(authService.pages(AuthContext.get()));
     }
 
     @GetMapping

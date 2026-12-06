@@ -2,6 +2,7 @@ package com.lods.authentication.interfaces.rest;
 
 import com.lods.authentication.application.AuthApplicationService;
 import com.lods.authentication.domain.exception.BizException;
+import com.lods.authentication.infrastructure.config.AuthProperties;
 import com.lods.authentication.infrastructure.security.AuthContext;
 import com.lods.authentication.infrastructure.security.AuthPrincipal;
 import com.lods.authentication.interfaces.dto.LoginRequest;
@@ -12,7 +13,7 @@ import com.lods.types.response.DataResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
-import org.springframework.beans.factory.annotation.Value;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseCookie;
 import org.springframework.web.bind.annotation.*;
@@ -21,24 +22,19 @@ import java.time.Duration;
 
 @RestController
 @RequestMapping("/api/auth")
+@RequiredArgsConstructor
 public class AuthController {
 
     private static final String REFRESH_COOKIE = "ms_refresh";
     private static final String COOKIE_PATH = "/api/auth";
 
     private final AuthApplicationService authService;
-    private final boolean cookieSecure;
-
-    public AuthController(AuthApplicationService authService,
-                          @Value("${ms.auth.refresh-cookie-secure:false}") boolean cookieSecure) {
-        this.authService = authService;
-        this.cookieSecure = cookieSecure;
-    }
+    private final AuthProperties properties;
 
     @PostMapping("/guest")
     public DataResponse<TokenResponse> guest(HttpServletRequest request, HttpServletResponse response) {
         AuthApplicationService.IssuedTokens issued = authService.guest(request);
-        writeRefreshCookie(response, issued.getRefreshToken());
+        writeRefreshCookie(response, issued.getRefreshToken(), issued.getRefreshTtl());
         return DataResponse.success(issued.toResponse());
     }
 
@@ -47,7 +43,7 @@ public class AuthController {
                                              HttpServletRequest request,
                                              HttpServletResponse response) {
         AuthApplicationService.IssuedTokens issued = authService.login(payload, request);
-        writeRefreshCookie(response, issued.getRefreshToken());
+        writeRefreshCookie(response, issued.getRefreshToken(), issued.getRefreshTtl());
         return DataResponse.success(issued.toResponse());
     }
 
@@ -57,7 +53,7 @@ public class AuthController {
             HttpServletRequest request,
             HttpServletResponse response) {
         AuthApplicationService.IssuedTokens issued = authService.refresh(refreshToken, request);
-        writeRefreshCookie(response, issued.getRefreshToken());
+        writeRefreshCookie(response, issued.getRefreshToken(), issued.getRefreshTtl());
         return DataResponse.success(issued.toResponse());
     }
 
@@ -77,13 +73,13 @@ public class AuthController {
         return DataResponse.success(authService.wsTicket(AuthContext.get(), request));
     }
 
-    private void writeRefreshCookie(HttpServletResponse response, String value) {
+    private void writeRefreshCookie(HttpServletResponse response, String value, Duration maxAge) {
         ResponseCookie cookie = ResponseCookie.from(REFRESH_COOKIE, value)
                 .httpOnly(true)
-                .secure(cookieSecure)
+                .secure(properties.refreshCookieSecure())
                 .sameSite("Lax")
                 .path(COOKIE_PATH)
-                .maxAge(Duration.ofDays(14))
+                .maxAge(maxAge)
                 .build();
         response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
     }
@@ -91,7 +87,7 @@ public class AuthController {
     private void clearRefreshCookie(HttpServletResponse response) {
         ResponseCookie cookie = ResponseCookie.from(REFRESH_COOKIE, "")
                 .httpOnly(true)
-                .secure(cookieSecure)
+                .secure(properties.refreshCookieSecure())
                 .sameSite("Lax")
                 .path(COOKIE_PATH)
                 .maxAge(Duration.ZERO)

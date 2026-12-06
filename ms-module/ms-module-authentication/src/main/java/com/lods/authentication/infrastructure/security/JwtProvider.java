@@ -2,7 +2,8 @@ package com.lods.authentication.infrastructure.security;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lods.authentication.domain.exception.BizException;
-import org.springframework.beans.factory.annotation.Value;
+import com.lods.authentication.infrastructure.config.AuthProperties;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import javax.crypto.Mac;
@@ -18,6 +19,7 @@ import java.util.Map;
  * 轻量 JWT（HS256）。载荷只放身份标识与权限版本，权限集合不进令牌。
  */
 @Component
+@RequiredArgsConstructor
 public class JwtProvider {
 
     private static final Base64.Encoder ENCODER = Base64.getUrlEncoder().withoutPadding();
@@ -25,17 +27,7 @@ public class JwtProvider {
     private static final String HMAC = "HmacSHA256";
 
     private final ObjectMapper objectMapper = new ObjectMapper();
-    private final byte[] secret;
-    private final String issuer;
-
-    public JwtProvider(@Value("${ms.auth.issuer:mathstreak}") String issuer,
-                       @Value("${ms.auth.jwt-secret}") String secret) {
-        if (secret == null || secret.getBytes(StandardCharsets.UTF_8).length < 32) {
-            throw new IllegalStateException("ms.auth.jwt-secret 至少需要 32 字节");
-        }
-        this.issuer = issuer;
-        this.secret = secret.getBytes(StandardCharsets.UTF_8);
-    }
+    private final AuthProperties properties;
 
     public String issue(Long subjectId, String subjectType, String roleCode,
                         Integer permissionVersion, String jti, Instant expiresAt) {
@@ -44,7 +36,7 @@ public class JwtProvider {
         header.put("typ", "JWT");
 
         Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("iss", issuer);
+        payload.put("iss", properties.issuer());
         payload.put("sub", String.valueOf(subjectId));
         payload.put("typ", subjectType);
         payload.put("role", roleCode);
@@ -102,7 +94,7 @@ public class JwtProvider {
     private String sign(String signingInput) {
         try {
             Mac mac = Mac.getInstance(HMAC);
-            mac.init(new SecretKeySpec(secret, HMAC));
+            mac.init(new SecretKeySpec(properties.jwtSecret().getBytes(StandardCharsets.UTF_8), HMAC));
             return ENCODER.encodeToString(mac.doFinal(signingInput.getBytes(StandardCharsets.UTF_8)));
         } catch (Exception e) {
             throw new BizException("500", "令牌签名失败", 500);

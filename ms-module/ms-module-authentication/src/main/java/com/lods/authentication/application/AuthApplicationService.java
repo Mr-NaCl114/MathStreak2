@@ -1,20 +1,20 @@
 package com.lods.authentication.application;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.lods.authentication.application.assembler.*;
 import com.lods.authentication.domain.exception.BizException;
-import com.lods.authentication.domain.model.*;
+import com.lods.authentication.domain.model.AuthRole;
+import com.lods.authentication.domain.model.AuthToken;
+import com.lods.authentication.domain.model.AuthUser;
+import com.lods.authentication.domain.model.GuestIdentity;
+import com.lods.authentication.domain.service.*;
+import com.lods.authentication.infrastructure.config.AuthProperties;
 import com.lods.authentication.infrastructure.security.AuthPrincipal;
 import com.lods.authentication.infrastructure.security.JwtProvider;
 import com.lods.authentication.infrastructure.security.PasswordHasher;
-import com.lods.authentication.interfaces.dto.LoginRequest;
-import com.lods.authentication.interfaces.dto.MeResponse;
-import com.lods.authentication.interfaces.dto.TokenResponse;
-import com.lods.authentication.interfaces.dto.WsTicketResponse;
-import com.lods.authentication.repo.*;
+import com.lods.authentication.interfaces.dto.*;
 import jakarta.servlet.http.HttpServletRequest;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.data.redis.core.StringRedisTemplate;
+import lombok.Getter;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -27,117 +27,76 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.*;
 
+/**
+ * 认证用例编排：事务边界在本层，表操作与业务规则在 domain，对象转换在 assembler。
+ */
 @Service
+@RequiredArgsConstructor
 public class AuthApplicationService {
 
-    private static final String ACCESS = "ACCESS";
     private static final String REFRESH = "REFRESH";
-    private static final String WS_TICKET = "WS_TICKET";
     private static final String USER = "USER";
     private static final String GUEST = "GUEST";
+    private static final String SYSTEM_ADMIN = "SYSTEM_ADMIN";
     private static final String ACTIVE = "ACTIVE";
-    private static final String FAIL_KEY_PREFIX = "ms:auth:fail:";
+    private static final String CLIENT_TYPE = "WEB";
 
-    private final AuthUserMapper userMapper;
-    private final AuthRoleMapper roleMapper;
-    private final AuthTokenMapper tokenMapper;
-    private final GuestIdentityMapper guestMapper;
-    private final SecurityLogMapper securityLogMapper;
-    private final PermissionService permissionService;
+    private final UserDomainService userService;
+    private final RoleDomainService roleService;
+    private final TokenDomainService tokenService;
+    private final GuestDomainService guestService;
+    private final SecurityLogDomainService securityLogService;
+    private final PermissionGrantDomainService permissionGrantService;
+    private final LoginAttemptDomainService loginAttemptService;
     private final JwtProvider jwtProvider;
-    private final StringRedisTemplate redisTemplate;
+    private final AuthProperties properties;
 
-    private final Duration accessTtl;
-    private final Duration refreshTtl;
-    private final Duration guestTtl;
-    private final Duration wsTicketTtl;
-    private final int maxLoginFailures;
-    private final Duration loginLockDuration;
-
-    public AuthApplicationService(AuthUserMapper userMapper,
-                                  AuthRoleMapper roleMapper,
-                                  AuthTokenMapper tokenMapper,
-                                  GuestIdentityMapper guestMapper,
-                                  SecurityLogMapper securityLogMapper,
-                                  PermissionService permissionService,
-                                  JwtProvider jwtProvider,
-                                  StringRedisTemplate redisTemplate,
-                                  @Value("${ms.auth.access-token-ttl:30m}") Duration accessTtl,
-                                  @Value("${ms.auth.refresh-token-ttl:14d}") Duration refreshTtl,
-                                  @Value("${ms.auth.guest-token-ttl:7d}") Duration guestTtl,
-                                  @Value("${ms.auth.ws-ticket-ttl:45s}") Duration wsTicketTtl,
-                                  @Value("${ms.auth.max-login-failures:5}") int maxLoginFailures,
-                                  @Value("${ms.auth.login-lock-duration:15m}") Duration loginLockDuration) {
-        this.userMapper = userMapper;
-        this.roleMapper = roleMapper;
-        this.tokenMapper = tokenMapper;
-        this.guestMapper = guestMapper;
-        this.securityLogMapper = securityLogMapper;
-        this.permissionService = permissionService;
-        this.jwtProvider = jwtProvider;
-        this.redisTemplate = redisTemplate;
-        this.accessTtl = accessTtl;
-        this.refreshTtl = refreshTtl;
-        this.guestTtl = guestTtl;
-        this.wsTicketTtl = wsTicketTtl;
-        this.maxLoginFailures = maxLoginFailures;
-        this.loginLockDuration = loginLockDuration;
-    }
+    private final TokenAssembler tokenAssembler;
+    private final GuestAssembler guestAssembler;
+    private final SecurityLogAssembler securityLogAssembler;
+    private final PermissionAssembler permissionAssembler;
+    private final MeAssembler meAssembler;
 
     /** 游客初始化：签发临时身份与令牌 */
     @Transactional
     public IssuedTokens guest(HttpServletRequest request) {
         LocalDateTime now = utcNow();
+        GuestIdentity guest = guestAssembler.toGuest(
+                UUID.randomUUID().toString(), now, now.plus(properties.guestTokenTtl()));
+        guestService.create(guest);
 
-        GuestIdentity guest = new GuestIdentity();
-        guest.setGuestId(UUID.randomUUID().toString());
-        guest.setStatus(ACTIVE);
-        guest.setFirstSeenAt(now);
-        guest.setLastSeenAt(now);
-        guest.setExpiresAt(now.plus(guestTtl));
-        guest.setCreatedAt(now);
-        guest.setUpdatedAt(now);
-        guest.setVersion(0);
-        guestMapper.insert(guest);
-
-        return issueTokens(GUEST, guest.getId(), GUEST, 0, null, null, guestTtl, request);
+        return issueTokens(GUEST, guest.getId(), GUEST, 0, null, null,
+                properties.guestTokenTtl(), request);
     }
 
     /** 账号登录：失败计数、锁定、审计 */
     @Transactional
     public IssuedTokens login(LoginRequest payload, HttpServletRequest request) {
-        String failKey = FAIL_KEY_PREFIX + payload.getUsername();
-        String failures = redisTemplate.opsForValue().get(failKey);
-        if (failures != null && Integer.parseInt(failures) >= maxLoginFailures) {
+        if (loginAttemptService.locked(payload.getUsername(), properties.maxLoginFailures())) {
             throw new BizException("423", "尝试次数过多，请稍后再试", 423);
         }
 
-        AuthUser user = userMapper.selectOne(new LambdaQueryWrapper<AuthUser>()
-                .eq(AuthUser::getUsername, payload.getUsername()));
+        AuthUser user = userService.findByUsername(payload.getUsername());
 
         if (user == null || !ACTIVE.equals(user.getStatus())
                 || !PasswordHasher.matches(payload.getPassword(), user.getPasswordHash())) {
-            Long count = redisTemplate.opsForValue().increment(failKey);
-            if (count != null && count == 1L) {
-                redisTemplate.expire(failKey, loginLockDuration);
-            }
+            loginAttemptService.recordFailure(payload.getUsername(), properties.loginLockDuration());
             writeLog("LOGIN_FAIL", USER, user == null ? null : user.getId(),
                     payload.getUsername(), null, "FAIL", "BAD_CREDENTIAL", null, request);
             throw BizException.unauthorized("用户名或密码错误");
         }
 
-        redisTemplate.delete(failKey);
+        loginAttemptService.reset(payload.getUsername());
 
-        LocalDateTime now = utcNow();
-        user.setLastLoginAt(now);
+        user.setLastLoginAt(utcNow());
         user.setLastLoginIp(clientIp(request));
-        userMapper.updateById(user);
+        userService.update(user);
 
         writeLog("LOGIN_SUCCESS", USER, user.getId(), user.getUsername(),
                 null, "SUCCESS", null, null, request);
 
         return issueTokens(USER, user.getId(), user.getRoleCode(),
-                user.getPermissionVersion(), null, null, refreshTtl, request);
+                user.getPermissionVersion(), null, null, properties.refreshTokenTtl(), request);
     }
 
     /** 刷新令牌轮换：检测到重放则整族撤销 */
@@ -147,15 +106,13 @@ public class AuthApplicationService {
             throw BizException.unauthorized("缺少刷新令牌");
         }
 
-        AuthToken current = tokenMapper.selectOne(new LambdaQueryWrapper<AuthToken>()
-                .eq(AuthToken::getTokenHash, sha256(rawToken))
-                .eq(AuthToken::getTokenType, REFRESH));
+        AuthToken current = tokenService.findByHashAndType(sha256(rawToken), REFRESH);
 
         if (current == null) {
             throw BizException.unauthorized("刷新令牌无效");
         }
         if ("USED".equals(current.getStatus())) {
-            revokeFamily(current.getFamilyId(), "REUSE_DETECTED");
+            tokenService.revokeFamily(current.getFamilyId(), "REUSE_DETECTED", utcNow());
             throw BizException.unauthorized("刷新令牌已失效");
         }
         if (!ACTIVE.equals(current.getStatus())) {
@@ -168,15 +125,15 @@ public class AuthApplicationService {
         String roleCode;
         int permissionVersion;
         if (USER.equals(current.getSubjectType())) {
-            AuthUser user = userMapper.selectById(current.getSubjectId());
+            AuthUser user = userService.findById(current.getSubjectId());
             if (user == null || !ACTIVE.equals(user.getStatus())) {
                 throw BizException.unauthorized("账户不可用");
             }
             roleCode = user.getRoleCode();
             permissionVersion = user.getPermissionVersion();
         } else {
-            GuestIdentity guest = guestMapper.selectById(current.getSubjectId());
-            if (guest == null || !ACTIVE.equals(guest.getStatus())) {
+            GuestIdentity guest = guestService.findById(current.getSubjectId());
+            if (!guestService.isUsable(guest, utcNow())) {
                 throw BizException.unauthorized("游客身份已失效");
             }
             roleCode = GUEST;
@@ -185,15 +142,15 @@ public class AuthApplicationService {
 
         current.setStatus("USED");
         current.setUsedAt(utcNow());
-        tokenMapper.updateById(current);
+        tokenService.update(current);
 
         IssuedTokens issued = issueTokens(current.getSubjectType(), current.getSubjectId(),
                 roleCode, permissionVersion, current.getFamilyId(), current.getId(),
-                refreshTtl, request);
+                properties.refreshTokenTtl(), request);
 
-        AuthToken replacement = tokenMapper.selectById(issued.getRefreshTokenId());
+        AuthToken replacement = tokenService.findById(issued.getRefreshTokenId());
         current.setReplacedById(replacement.getId());
-        tokenMapper.updateById(current);
+        tokenService.update(current);
 
         return issued;
     }
@@ -205,45 +162,41 @@ public class AuthApplicationService {
             return;
         }
         LocalDateTime now = utcNow();
-
-        tokenMapper.update(null, new LambdaUpdateWrapper<AuthToken>()
-                .eq(AuthToken::getJti, principal.getJti())
-                .eq(AuthToken::getTokenType, ACCESS)
-                .set(AuthToken::getStatus, "REVOKED")
-                .set(AuthToken::getRevokedAt, now)
-                .set(AuthToken::getRevokeReason, "LOGOUT"));
-
-        tokenMapper.update(null, new LambdaUpdateWrapper<AuthToken>()
-                .eq(AuthToken::getSubjectType, principal.getSubjectType())
-                .eq(AuthToken::getSubjectId, principal.getSubjectId())
-                .eq(AuthToken::getTokenType, REFRESH)
-                .eq(AuthToken::getStatus, ACTIVE)
-                .set(AuthToken::getStatus, "REVOKED")
-                .set(AuthToken::getRevokedAt, now)
-                .set(AuthToken::getRevokeReason, "LOGOUT"));
+        tokenService.revokeAccess(principal.getJti(), "LOGOUT", now);
+        tokenService.revokeRefreshBySubject(principal.getSubjectType(), principal.getSubjectId(),
+                "LOGOUT", now);
     }
 
-    /** 当前身份与生效权限，前端鉴权唯一事实来源 */
+    /** 当前身份与可见页面，前端鉴权唯一事实来源 */
     public MeResponse me(AuthPrincipal principal) {
         if (principal == null) {
             throw BizException.unauthorized("未认证");
         }
 
-        AuthRole role = roleMapper.selectOne(new LambdaQueryWrapper<AuthRole>()
-                .eq(AuthRole::getRoleCode, principal.getRoleCode()));
+        AuthRole role = roleService.findByCode(principal.getRoleCode());
+        List<PageResponse> pages = permissionAssembler.toPages(
+                permissionGrantService.visiblePages(principal.getPermissions()));
+        Set<String> pageCodes = new HashSet<>();
+        for (PageResponse page : pages) {
+            pageCodes.add(page.getCode());
+        }
 
-        MeResponse response = new MeResponse();
-        response.setId(principal.getSubjectId());
-        response.setNickname(principal.getDisplayName());
-        response.setRoleCode(principal.getRoleCode());
-        response.setRoleName(role == null ? principal.getRoleCode() : role.getRoleName());
-        response.setRoleLevel(role == null ? 0 : role.getRoleLevel());
-        List<String> permissions = new ArrayList<>(principal.getPermissions());
-        permissions.sort(Comparator.naturalOrder());
-        response.setPermissions(permissions);
-        response.setPermissionVersion(principal.getPermissionVersion());
-        response.setGuest(GUEST.equals(principal.getSubjectType()));
-        return response;
+        return meAssembler.toMe(
+                principal,
+                role == null ? principal.getRoleCode() : role.getRoleName(),
+                role == null ? 0 : role.getRoleLevel(),
+                pages,
+                apiPermissions(principal, pageCodes),
+                GUEST.equals(principal.getSubjectType()));
+    }
+
+    /** 当前身份可见的页面，供前端单独拉取 */
+    public List<PageResponse> pages(AuthPrincipal principal) {
+        if (principal == null) {
+            throw BizException.unauthorized("未认证");
+        }
+        return permissionAssembler.toPages(
+                permissionGrantService.visiblePages(principal.getPermissions()));
     }
 
     /** WebSocket 一次性票据，握手时消费 */
@@ -255,24 +208,13 @@ public class AuthApplicationService {
         String ticket = UUID.randomUUID().toString();
         LocalDateTime now = utcNow();
 
-        AuthToken token = new AuthToken();
-        token.setTokenType(WS_TICKET);
-        token.setJti(ticket);
-        token.setTokenHash(sha256(ticket));
-        token.setSubjectType(principal.getSubjectType());
-        token.setSubjectId(principal.getSubjectId());
-        token.setRoleCode(principal.getRoleCode());
-        token.setPermissionVersion(principal.getPermissionVersion());
-        token.setChannel("GAME");
-        token.setClientType("WEB");
-        token.setIp(clientIp(request));
-        token.setUserAgent(request.getHeader("User-Agent"));
-        token.setIssuedAt(now);
-        token.setExpiresAt(now.plus(wsTicketTtl));
-        token.setStatus(ACTIVE);
-        tokenMapper.insert(token);
+        tokenService.create(tokenAssembler.toWsTicket(
+                ticket, sha256(ticket), principal.getSubjectType(), principal.getSubjectId(),
+                principal.getRoleCode(), principal.getPermissionVersion(), CLIENT_TYPE,
+                clientIp(request), request.getHeader("User-Agent"),
+                now, now.plus(properties.wsTicketTtl())));
 
-        return new WsTicketResponse(ticket, wsTicketTtl.getSeconds());
+        return new WsTicketResponse(ticket, properties.wsTicketTtl().getSeconds());
     }
 
     private IssuedTokens issueTokens(String subjectType, Long subjectId, String roleCode,
@@ -280,73 +222,51 @@ public class AuthApplicationService {
                                      Duration refreshTtlValue, HttpServletRequest request) {
         LocalDateTime now = utcNow();
         String jti = UUID.randomUUID().toString();
-        Instant expiresAt = Instant.now().plus(accessTtl);
+        Instant expiresAt = Instant.now().plus(properties.accessTokenTtl());
 
         String accessToken = jwtProvider.issue(subjectId, subjectType, roleCode,
                 permissionVersion, jti, expiresAt);
 
-        AuthToken access = new AuthToken();
-        access.setTokenType(ACCESS);
-        access.setJti(jti);
-        access.setSubjectType(subjectType);
-        access.setSubjectId(subjectId);
-        access.setRoleCode(roleCode);
-        access.setPermissionVersion(permissionVersion);
-        access.setClientType("WEB");
-        access.setIp(clientIp(request));
-        access.setUserAgent(request.getHeader("User-Agent"));
-        access.setIssuedAt(now);
-        access.setExpiresAt(LocalDateTime.ofInstant(expiresAt, ZoneOffset.UTC));
-        access.setStatus(ACTIVE);
-        tokenMapper.insert(access);
+        tokenService.create(tokenAssembler.toAccessToken(
+                jti, subjectType, subjectId, roleCode, permissionVersion, CLIENT_TYPE,
+                clientIp(request), request.getHeader("User-Agent"),
+                now, LocalDateTime.ofInstant(expiresAt, ZoneOffset.UTC)));
 
         String rawRefresh = randomToken();
-        AuthToken refresh = new AuthToken();
-        refresh.setTokenType(REFRESH);
-        refresh.setJti(UUID.randomUUID().toString());
-        refresh.setTokenHash(sha256(rawRefresh));
-        refresh.setSubjectType(subjectType);
-        refresh.setSubjectId(subjectId);
-        refresh.setRoleCode(roleCode);
-        refresh.setPermissionVersion(permissionVersion);
-        refresh.setFamilyId(familyId == null ? UUID.randomUUID().toString() : familyId);
-        refresh.setParentId(parentId);
-        refresh.setClientType("WEB");
-        refresh.setIp(clientIp(request));
-        refresh.setUserAgent(request.getHeader("User-Agent"));
-        refresh.setIssuedAt(now);
-        refresh.setExpiresAt(now.plus(refreshTtlValue));
-        refresh.setStatus(ACTIVE);
-        tokenMapper.insert(refresh);
+        AuthToken refresh = tokenService.create(tokenAssembler.toRefreshToken(
+                UUID.randomUUID().toString(), sha256(rawRefresh), subjectType, subjectId, roleCode,
+                permissionVersion, familyId == null ? UUID.randomUUID().toString() : familyId, parentId,
+                CLIENT_TYPE, clientIp(request), request.getHeader("User-Agent"),
+                now, now.plus(refreshTtlValue)));
 
-        return new IssuedTokens(accessToken, rawRefresh, accessTtl.getSeconds(), refresh.getId());
+        return new IssuedTokens(accessToken, rawRefresh, properties.accessTokenTtl().getSeconds(),
+                refresh.getId(), refreshTtlValue);
     }
 
-    private void revokeFamily(String familyId, String reason) {
-        tokenMapper.update(null, new LambdaUpdateWrapper<AuthToken>()
-                .eq(AuthToken::getFamilyId, familyId)
-                .eq(AuthToken::getStatus, ACTIVE)
-                .set(AuthToken::getStatus, "REVOKED")
-                .set(AuthToken::getRevokedAt, utcNow())
-                .set(AuthToken::getRevokeReason, reason));
+    /**
+     * 可执行 API 权限码只下发给系统管理员，其余角色一律空列表。
+     * 服务端仍对所有 API 做强校验，这里只是不把能力清单交给下级角色。
+     */
+    private List<String> apiPermissions(AuthPrincipal principal, Set<String> pageCodes) {
+        if (!SYSTEM_ADMIN.equals(principal.getRoleCode())) {
+            return List.of();
+        }
+        List<String> codes = new ArrayList<>();
+        for (String code : principal.getPermissions()) {
+            if (!pageCodes.contains(code)) {
+                codes.add(code);
+            }
+        }
+        Collections.sort(codes);
+        return codes;
     }
 
     private void writeLog(String eventType, String subjectType, Long subjectId, String identifier,
                           Long operatorId, String result, String reason, String detail,
                           HttpServletRequest request) {
-        SecurityLog log = new SecurityLog();
-        log.setEventType(eventType);
-        log.setSubjectType(subjectType);
-        log.setSubjectId(subjectId);
-        log.setIdentifier(identifier);
-        log.setOperatorId(operatorId);
-        log.setResult(result);
-        log.setReason(reason);
-        log.setDetail(detail);
-        log.setIp(clientIp(request));
-        log.setUserAgent(request.getHeader("User-Agent"));
-        log.setCreatedAt(utcNow());
-        securityLogMapper.insert(log);
+        securityLogService.append(securityLogAssembler.toLog(
+                eventType, subjectType, subjectId, identifier, operatorId, result, reason, detail,
+                clientIp(request), request.getHeader("User-Agent"), utcNow()));
     }
 
     private static String clientIp(HttpServletRequest request) {
@@ -377,35 +297,16 @@ public class AuthApplicationService {
     }
 
     /** 签发结果：refresh 只回传给控制器写 Cookie，不进入响应体 */
+    @Getter
+    @RequiredArgsConstructor
     public static final class IssuedTokens {
 
         private final String accessToken;
         private final String refreshToken;
         private final long expiresIn;
         private final Long refreshTokenId;
-
-        public IssuedTokens(String accessToken, String refreshToken, long expiresIn, Long refreshTokenId) {
-            this.accessToken = accessToken;
-            this.refreshToken = refreshToken;
-            this.expiresIn = expiresIn;
-            this.refreshTokenId = refreshTokenId;
-        }
-
-        public String getAccessToken() {
-            return accessToken;
-        }
-
-        public String getRefreshToken() {
-            return refreshToken;
-        }
-
-        public long getExpiresIn() {
-            return expiresIn;
-        }
-
-        public Long getRefreshTokenId() {
-            return refreshTokenId;
-        }
+        /** 刷新令牌有效期，控制器据此设置 Cookie 的 Max-Age（游客与登录用户不同） */
+        private final Duration refreshTtl;
 
         public TokenResponse toResponse() {
             return new TokenResponse(accessToken, expiresIn);

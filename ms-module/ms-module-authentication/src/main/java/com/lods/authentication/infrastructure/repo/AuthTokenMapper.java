@@ -1,4 +1,4 @@
-package com.lods.authentication.repo;
+package com.lods.authentication.infrastructure.repo;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.lods.authentication.domain.model.AuthToken;

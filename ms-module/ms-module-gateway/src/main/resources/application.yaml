@@ -18,8 +18,78 @@ spring:
       config:
         namespace: ${MS_NACOS_NAMESPACE:296e62c6-81e4-44ea-9891-ef3569a17ba5}
 
+    # =====================================================================
+    # 路由与 CORS 属于网关自身的行为配置，随代码走本地 yml，不再放 Nacos：
+    # 改路由不需要同步配置中心，也不会被远端配置意外覆盖。
+    # 注意: Spring Cloud Gateway 5.x 的路由前缀为 spring.cloud.gateway.server.webflux
+    # =====================================================================
+    gateway:
+      server:
+        webflux:
+          httpclient:
+            connect-timeout: 3000
+            response-timeout: 30s
+          globalcors:
+            add-to-simple-url-handler-mapping: true
+            cors-configurations:
+              '[/**]':
+                allowed-origin-patterns:
+                  - "http://localhost:*"
+                  - "http://127.0.0.1:*"
+                allowed-methods: [ GET, POST, PUT, PATCH, DELETE, OPTIONS ]
+                allowed-headers: [ "*" ]
+                exposed-headers: [ X-Trace-Id, X-State-Version ]
+                allow-credentials: true
+                max-age: 3600
+          routes:
+            # 认证与权限：登录/游客/刷新/登出 + 当前身份 + 人员与角色管理
+            - id: ms-auth
+              uri: lb://ms-module-authentication
+              predicates:
+                - Path=/api/auth/**,/api/users/**
+
+            # 题库 / 审批 / 积分 / 竞答 全部归 gaming
+            - id: ms-gaming
+              uri: lb://ms-module-gaming
+              predicates:
+                - Path=/api/game/**,/api/statistics/**,/api/questions/**,/api/approvals/**,/api/points/**,/api/rewards/**
+
+            - id: ms-gaming-ws
+              uri: lb:ws://ms-module-gaming
+              predicates:
+                - Path=/ws/game
+
+            # base 只暴露通用能力：字典、设置、审计
+            - id: ms-base
+              uri: lb://ms-module-base
+              predicates:
+                - Path=/api/base/**,/api/admin/settings/**
+
+            - id: ms-agent
+              uri: lb://ms-module-agent
+              predicates:
+                - Path=/api/ai/**
+
+            - id: ms-draw
+              uri: lb://ms-module-draw
+              predicates:
+                - Path=/api/canvas/**
+
   config:
     # 共享配置在前，服务私有配置在后（后者覆盖前者）
     import:
       - optional:nacos:ms-common.yaml?group=DEFAULT_GROUP&refreshEnabled=true
       - optional:nacos:ms-module-gateway.yaml?group=DEFAULT_GROUP&refreshEnabled=true
+
+ms:
+  gateway:
+    # 网关只做签名与过期校验，细粒度权限仍在各服务内判定
+    auth:
+      # auth 基础接口：游客初始化 / 登录 / 刷新 / 登出
+      whitelist:
+        - /api/auth/guest
+        - /api/auth/login
+        - /api/auth/refresh
+        - /api/auth/logout
+        - /actuator/health
+
