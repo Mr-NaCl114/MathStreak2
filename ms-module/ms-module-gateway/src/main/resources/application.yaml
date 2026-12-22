@@ -83,8 +83,10 @@ spring:
 
 ms:
   gateway:
-    # 网关只做签名与过期校验，细粒度权限仍在各服务内判定
+    # 仅 /api/ai/** 在网关执行认证与 AI 权限映射；其他服务仍自行鉴权。
     auth:
+      introspect-url: lb://ms-module-authentication/internal/auth/introspect
+      introspect-timeout: 3s
       # auth 基础接口：游客初始化 / 登录 / 刷新 / 登出
       whitelist:
         - /api/auth/guest
