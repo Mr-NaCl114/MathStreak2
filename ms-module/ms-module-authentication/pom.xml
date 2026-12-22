@@ -19,6 +19,10 @@
             <groupId>com.lods</groupId>
             <artifactId>ms-common-types</artifactId>
         </dependency>
+        <dependency>
+            <groupId>com.lods</groupId>
+            <artifactId>ms-common-util</artifactId>
+        </dependency>
 
         <!--    Spring    -->
         <dependency>
@@ -80,19 +84,18 @@
             <groupId>org.mapstruct</groupId>
             <artifactId>mapstruct</artifactId>
         </dependency>
+        <dependency>
+            <groupId>com.tngtech.archunit</groupId>
+            <artifactId>archunit-junit5</artifactId>
+            <version>1.4.1</version>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>
         <resources>
             <resource>
                 <directory>src/main/resources</directory>
-            </resource>
-            <!-- Mapper XML 与接口同放在 infrastructure/repo/mapper 下，需显式纳入类路径 -->
-            <resource>
-                <directory>src/main/java</directory>
-                <includes>
-                    <include>**/*.xml</include>
-                </includes>
             </resource>
         </resources>
         <plugins>
