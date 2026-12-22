@@ -12,8 +12,8 @@
 #   docker compose -f docker/middleware-compose.yaml down -v
 #
 # 初始化数据：
-#   MySQL 首次启动会执行 ${MS_INIT_DIR}/mysql/*.sql
-#   当前指向 D:/User/LC/Downloads/mathstreak-dev-data/mysql/01-schema.sql
+#   MySQL 首次启动会执行 ${MS_INIT_DIR}/mysql/*.sh
+#   初始化脚本从 ${MS_INIT_DIR}/*.sql 将各服务的数据导入独立数据库
 #
 # 端口映射（与本机既有环境一致，后端配置无需修改）：
 #   MySQL  23306   Nacos 控制台 28080 / 客户端 28848 / gRPC 29848
@@ -38,12 +38,14 @@ services:
       - --default-time-zone=+00:00
     environment:
       MYSQL_ROOT_PASSWORD: ${MS_DB_PASSWORD:-7891919}
+      MATHSTREAK_SEED_DIR: /opt/mathstreak-seed
       TZ: UTC
     ports:
       - "127.0.0.1:23306:3306"
     volumes:
       - ms-mysql-data:/var/lib/mysql
       - ${MS_INIT_DIR:?请在 docker/.env 设置 MS_INIT_DIR}/mysql:/docker-entrypoint-initdb.d:ro
+      - ${MS_INIT_DIR:?请在 docker/.env 设置 MS_INIT_DIR}:/opt/mathstreak-seed:ro
     healthcheck:
       test: [ "CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent" ]
       interval: 10s
