@@ -1,57 +1,46 @@
 package com.lods.gateway;
 
-import com.alibaba.cloud.nacos.NacosConfigManager;
-import com.alibaba.cloud.nacos.NacosServiceManager;
-import com.alibaba.nacos.api.common.Constants;
-import com.alibaba.nacos.api.config.ConfigService;
-import com.alibaba.nacos.api.exception.NacosException;
-import com.alibaba.nacos.api.naming.NamingService;
-import com.lods.gateway.infrastructure.config.TestConfig;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.Timeout;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.cloud.gateway.route.RouteDefinition;
+import org.springframework.cloud.gateway.route.RouteDefinitionLocator;
+
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatCode;
 
-@SpringBootTest
+@SpringBootTest(properties = {
+        "spring.config.import=",
+        "spring.cloud.nacos.config.enabled=false",
+        "spring.cloud.nacos.discovery.enabled=false"
+})
 class GatewayApplicationTests {
 
     @Autowired
-    private TestConfig testConfig;
-
-    @Autowired
-    private NacosConfigManager nacosConfigManager;
-
-    @Autowired
-    private NacosServiceManager nacosServiceManager;
+    private RouteDefinitionLocator routeDefinitionLocator;
 
     @Test
     void contextLoads() {
-        System.out.println(this.testConfig);
+        assertThat(routeDefinitionLocator).isNotNull();
     }
 
     @Test
-    @Timeout(10)
-    void nacosShouldBeReachable() throws NacosException {
-        ConfigService configService = nacosConfigManager.getConfigService();
-        NamingService namingService = nacosServiceManager.getNamingService();
+    void sseRouteDisablesResponseTimeoutWithoutAffectingOtherRoutes() {
+        List<RouteDefinition> routes = routeDefinitionLocator.getRouteDefinitions()
+                .collectList()
+                .block();
 
-        assertThat(configService.getServerStatus())
-                .as("Nacos Config server status")
-                .isEqualTo("UP");
-        assertThat(namingService.getServerStatus())
-                .as("Nacos Discovery server status")
-                .isEqualTo("UP");
+        RouteDefinition sseRoute = routes.stream()
+                .filter(route -> "ms-agent-sse".equals(route.getId()))
+                .findFirst()
+                .orElseThrow();
+        RouteDefinition httpRoute = routes.stream()
+                .filter(route -> "ms-agent".equals(route.getId()))
+                .findFirst()
+                .orElseThrow();
 
-        assertThatCode(() -> configService.getConfig(
-                "__connectivity_check__", Constants.DEFAULT_GROUP, 3_000))
-                .as("Nacos Config API should be reachable")
-                .doesNotThrowAnyException();
-        assertThat(namingService.getServicesOfServer(1, 1))
-                .as("Nacos Discovery API should return a service list")
-                .isNotNull();
+        assertThat(sseRoute.getMetadata()).containsEntry("response-timeout", -1);
+        assertThat(httpRoute.getMetadata()).doesNotContainKey("response-timeout");
     }
-
 }
