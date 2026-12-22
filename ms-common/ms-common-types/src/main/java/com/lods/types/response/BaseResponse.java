@@ -1,5 +1,6 @@
 package com.lods.types.response;
 
+import com.lods.types.error.ProjectErrorCode;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
 import lombok.ToString;
@@ -53,5 +54,13 @@ public class BaseResponse {
 
     public static BaseResponse failure(String code, String msg, String tid) {
         return new BaseResponse(code, msg, tid);
+    }
+
+    public static BaseResponse failure(ProjectErrorCode errorCode, String tid) {
+        return failure(errorCode.code(), errorCode.message(), tid);
+    }
+
+    public static BaseResponse failure(ProjectErrorCode errorCode, String message, String tid) {
+        return failure(errorCode.code(), message, tid);
     }
 }
