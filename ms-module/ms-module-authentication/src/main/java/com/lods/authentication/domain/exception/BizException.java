@@ -1,32 +1,15 @@
 package com.lods.authentication.domain.exception;
 
-import lombok.Getter;
+import com.lods.types.error.ProjectErrorCode;
+import com.lods.types.error.ProjectException;
 
-@Getter
-public class BizException extends RuntimeException {
+/**
+ * Authentication 模块业务异常，只接受受控错误枚举。
+ * 核心跳转：{@link AuthErrorCode} -> {@link ProjectException} -> 接口错误响应。
+ */
+public class BizException extends ProjectException {
 
-    private final String code;
-    private final int httpStatus;
-
-    public BizException(String code, String message, int httpStatus) {
-        super(message);
-        this.code = code;
-        this.httpStatus = httpStatus;
-    }
-
-    public static BizException unauthorized(String message) {
-        return new BizException("401", message, 401);
-    }
-
-    public static BizException forbidden(String message) {
-        return new BizException("403", message, 403);
-    }
-
-    public static BizException badRequest(String message) {
-        return new BizException("400", message, 400);
-    }
-
-    public static BizException conflict(String message) {
-        return new BizException("409", message, 409);
+    public BizException(ProjectErrorCode errorCode, Object... arguments) {
+        super(errorCode, arguments);
     }
 }

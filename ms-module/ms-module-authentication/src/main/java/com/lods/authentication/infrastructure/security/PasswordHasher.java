@@ -1,5 +1,6 @@
 package com.lods.authentication.infrastructure.security;
 
+import com.lods.authentication.domain.exception.AuthErrorCode;
 import com.lods.authentication.domain.exception.BizException;
 
 import javax.crypto.SecretKeyFactory;
@@ -51,7 +52,7 @@ public final class PasswordHasher {
             PBEKeySpec spec = new PBEKeySpec(raw.toCharArray(), salt, iterations, KEY_BITS);
             return SecretKeyFactory.getInstance(ALGORITHM).generateSecret(spec).getEncoded();
         } catch (Exception e) {
-            throw new BizException("500", "口令处理失败", 500);
+            throw new BizException(AuthErrorCode.AUTH_PASSWORD_PROCESS_FAILED);
         }
     }
 }
