@@ -8,7 +8,6 @@ public class BaseApplication {
 
     static void main(String[] args) {
         SpringApplication.run(BaseApplication.class, args);
-        System.out.println("========================= Base Init Done =========================");
     }
 
 }
