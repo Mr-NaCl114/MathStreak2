@@ -38,7 +38,7 @@ spring:
                   - "http://127.0.0.1:*"
                 allowed-methods: [ GET, POST, PUT, PATCH, DELETE, OPTIONS ]
                 allowed-headers: [ "*" ]
-                exposed-headers: [ X-Trace-Id, X-State-Version ]
+                exposed-headers: [ X-Trace-Id, X-State-Version, X-MS-Request-Id ]
                 allow-credentials: true
                 max-age: 3600
           routes:
