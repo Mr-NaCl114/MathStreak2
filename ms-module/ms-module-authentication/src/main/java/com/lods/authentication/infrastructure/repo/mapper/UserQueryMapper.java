@@ -1,6 +1,6 @@
-package com.lods.authentication.infrastructure.repo;
+package com.lods.authentication.infrastructure.repo.mapper;
 
-import com.lods.authentication.domain.model.UserSummaryRow;
+import com.lods.authentication.infrastructure.model.user.UserSummaryRow;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 

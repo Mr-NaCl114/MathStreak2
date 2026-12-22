@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.lods.authentication.infrastructure.repo.RolePermissionMapper">
+<mapper namespace="com.lods.authentication.infrastructure.repo.mapper.RolePermissionMapper">
 
     <!--
       生效权限：
@@ -12,13 +12,13 @@
         FROM ms_auth_role r
                  JOIN ms_auth_role r2
                       ON r2.deleted = 0
-                          AND r2.status = 'ACTIVE'
+                          AND r2.status = #{activeStatus}
                           AND ( (r.built_in = 1 AND r2.built_in = 1 AND r2.role_level &lt;= r.role_level)
                              OR (r.built_in = 0 AND r2.role_code = r.role_code) )
                  JOIN ms_auth_role_permission rp ON rp.role_code = r2.role_code
         WHERE r.role_code = #{roleCode}
           AND r.deleted = 0
-          AND r.status = 'ACTIVE'
+          AND r.status = #{activeStatus}
         ORDER BY rp.permission_code
     </select>
 

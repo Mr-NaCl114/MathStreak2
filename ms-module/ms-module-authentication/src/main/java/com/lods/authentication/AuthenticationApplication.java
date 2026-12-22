@@ -6,7 +6,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.context.properties.ConfigurationPropertiesScan;
 
 @SpringBootApplication
-@MapperScan("com.lods.authentication.infrastructure.repo")
+@MapperScan("com.lods.authentication.infrastructure.repo.mapper")
 @ConfigurationPropertiesScan("com.lods.authentication.infrastructure.config")
 public class AuthenticationApplication {
 

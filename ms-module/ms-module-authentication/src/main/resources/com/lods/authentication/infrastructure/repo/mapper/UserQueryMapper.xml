@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.lods.authentication.infrastructure.repo.UserQueryMapper">
+<mapper namespace="com.lods.authentication.infrastructure.repo.mapper.UserQueryMapper">
 
     <sql id="userFilter">
         WHERE u.deleted = 0
@@ -10,7 +10,7 @@
         </if>
     </sql>
 
-    <select id="selectPage" resultType="com.lods.authentication.domain.model.UserSummaryRow">
+    <select id="selectPage" resultType="com.lods.authentication.infrastructure.model.user.UserSummaryRow">
         SELECT u.id,
                u.username,
                u.nickname,
