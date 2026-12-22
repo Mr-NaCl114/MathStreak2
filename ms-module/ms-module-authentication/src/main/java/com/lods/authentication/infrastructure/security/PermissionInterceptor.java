@@ -1,6 +1,10 @@
 package com.lods.authentication.infrastructure.security;
 
+import com.lods.authentication.domain.exception.AuthErrorCode;
 import com.lods.authentication.domain.exception.BizException;
+import com.lods.authentication.interfaces.security.RequirePermission;
+import com.lods.authentication.interfaces.model.auth.WebActor;
+import com.lods.authentication.interfaces.security.WebAuthContext;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.stereotype.Component;
@@ -27,18 +31,19 @@ public class PermissionInterceptor implements HandlerInterceptor {
             return true;
         }
 
-        AuthPrincipal principal = AuthContext.get();
-        if (principal == null) {
-            throw BizException.unauthorized("未认证");
+        WebActor actor = WebAuthContext.get();
+        if (actor == null) {
+            throw new BizException(AuthErrorCode.AUTH_UNAUTHENTICATED);
         }
 
-        Set<String> owned = principal.getPermissions();
+        Set<String> owned = actor.getPermissions();
         boolean allowed = required.all()
                 ? owned.containsAll(Arrays.asList(required.value()))
                 : Arrays.stream(required.value()).anyMatch(owned::contains);
 
         if (!allowed) {
-            throw BizException.forbidden("缺少权限: " + String.join(",", required.value()));
+            throw new BizException(AuthErrorCode.AUTH_PERMISSION_DENIED,
+                    String.join(",", required.value()));
         }
         return true;
     }
