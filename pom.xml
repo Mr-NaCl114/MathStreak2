@@ -50,6 +50,11 @@
             </dependency>
             <dependency>
                 <groupId>com.lods</groupId>
+                <artifactId>ms-common-util</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.lods</groupId>
                 <artifactId>ms-module-agent</artifactId>
                 <version>${project.version}</version>
             </dependency>

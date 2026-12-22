@@ -15,6 +15,10 @@
 
     <dependencies>
         <dependency>
+            <groupId>com.lods</groupId>
+            <artifactId>ms-common-types</artifactId>
+        </dependency>
+        <dependency>
             <groupId>org.projectlombok</groupId>
             <artifactId>lombok</artifactId>
             <optional>true</optional>
