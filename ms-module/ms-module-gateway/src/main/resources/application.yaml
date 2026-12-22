@@ -14,9 +14,9 @@ spring:
       username: ${MS_NACOS_USERNAME:nacos}
       password: ${MS_NACOS_PASSWORD:7891919}
       discovery:
-        namespace: ${MS_NACOS_NAMESPACE:296e62c6-81e4-44ea-9891-ef3569a17ba5}
+        namespace: ${MS_NACOS_NAMESPACE:MathStreak}
       config:
-        namespace: ${MS_NACOS_NAMESPACE:296e62c6-81e4-44ea-9891-ef3569a17ba5}
+        namespace: ${MS_NACOS_NAMESPACE:MathStreak}
 
     # =====================================================================
     # 路由与 CORS 属于网关自身的行为配置，随代码走本地 yml，不再放 Nacos：
@@ -80,6 +80,7 @@ spring:
     import:
       - optional:nacos:ms-common.yaml?group=DEFAULT_GROUP&refreshEnabled=true
       - optional:nacos:ms-module-gateway.yaml?group=DEFAULT_GROUP&refreshEnabled=true
+      - optional:file:${MS_LOCAL_CONFIG_PATH:./local-config/application.yaml}
 
 ms:
   gateway:
