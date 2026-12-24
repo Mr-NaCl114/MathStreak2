@@ -26,21 +26,14 @@ class GatewayApplicationTests {
     }
 
     @Test
-    void sseRouteDisablesResponseTimeoutWithoutAffectingOtherRoutes() {
+    void exposesOnlyGenericModuleRoutes() {
         List<RouteDefinition> routes = routeDefinitionLocator.getRouteDefinitions()
                 .collectList()
                 .block();
 
-        RouteDefinition sseRoute = routes.stream()
-                .filter(route -> "ms-agent-sse".equals(route.getId()))
-                .findFirst()
-                .orElseThrow();
-        RouteDefinition httpRoute = routes.stream()
-                .filter(route -> "ms-agent".equals(route.getId()))
-                .findFirst()
-                .orElseThrow();
-
-        assertThat(sseRoute.getMetadata()).containsEntry("response-timeout", -1);
-        assertThat(httpRoute.getMetadata()).doesNotContainKey("response-timeout");
+        assertThat(routes)
+                .extracting(RouteDefinition::getId)
+                .containsExactlyInAnyOrder("ms-auth", "ms-gaming", "ms-gaming-ws", "ms-base", "ms-draw")
+                .doesNotContain("ms-agent", "ms-agent-sse");
     }
 }
