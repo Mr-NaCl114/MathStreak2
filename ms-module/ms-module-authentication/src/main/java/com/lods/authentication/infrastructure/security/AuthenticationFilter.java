@@ -1,11 +1,11 @@
 package com.lods.authentication.infrastructure.security;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.lods.authentication.application.service.session.SessionApplicationService;
+import com.lods.authentication.domain.exception.AuthErrorCode;
+import com.lods.authentication.domain.exception.BizException;
 import com.lods.authentication.interfaces.assembler.InterfaceAssembler;
-import com.lods.authentication.interfaces.security.BearerTokenResolver;
 import com.lods.authentication.interfaces.model.auth.WebActor;
 import com.lods.authentication.interfaces.security.WebAuthContext;
+import com.lods.types.auth.BearerSession;
 import com.lods.types.error.ProjectException;
 import com.lods.types.response.BaseResponse;
 import jakarta.servlet.FilterChain;
@@ -13,48 +13,45 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
+import org.springframework.util.StringUtils;
 import org.springframework.web.filter.OncePerRequestFilter;
+import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.util.List;
+import java.util.Base64;
 
 /**
- * Bearer 认证入口：只负责取令牌与写错误，校验逻辑在应用层编排。
- * 核心跳转：Servlet Filter -> {@link AuthenticationFilter} -> SessionApplicationService。
+ * 可信 Gateway 上下文桥接：解码下游会话头并写入 WebAuthContext，不重复查询数据库。
+ * 核心跳转：Gateway X-MS-Bearer-Session -> {@link AuthenticationFilter} -> WebAuthContext。
  */
 @Component
 @RequiredArgsConstructor
 public class AuthenticationFilter extends OncePerRequestFilter {
 
-    private static final List<String> WHITELIST = List.of(
-            "/api/auth/guest",
-            "/api/auth/login",
-            "/api/auth/refresh",
-            "/api/auth/ping",
-            "/api/auth/infra");
+    public static final String BEARER_SESSION_HEADER = "X-MS-Bearer-Session";
 
-    private final SessionApplicationService sessionService;
     private final InterfaceAssembler interfaceAssembler;
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final ObjectMapper objectMapper;
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        String uri = request.getRequestURI();
-        return uri.startsWith("/actuator")
-                || uri.equals("/internal/auth/introspect")
-                || WHITELIST.contains(uri);
+        return request.getRequestURI().startsWith("/actuator");
     }
 
     @Override
     protected void doFilterInternal(HttpServletRequest request,
                                     HttpServletResponse response,
                                     FilterChain filterChain) throws ServletException, IOException {
+        String encodedSession = request.getHeader(BEARER_SESSION_HEADER);
+        if (!StringUtils.hasText(encodedSession)) {
+            filterChain.doFilter(request, response);
+            return;
+        }
         try {
-            WebActor actor = authenticate(request);
+            WebActor actor = authenticate(encodedSession);
             WebAuthContext.set(actor);
             request.setAttribute(WebAuthContext.ATTRIBUTE, actor);
             filterChain.doFilter(request, response);
@@ -65,11 +62,16 @@ public class AuthenticationFilter extends OncePerRequestFilter {
         }
     }
 
-    private WebActor authenticate(HttpServletRequest request) {
-        return interfaceAssembler.toWebActor(sessionService.verify(
-                new SessionApplicationService.AccessTokenCommand(
-                        BearerTokenResolver.resolve(
-                                request.getHeader(HttpHeaders.AUTHORIZATION)))));
+    private WebActor authenticate(String encodedSession) {
+        try {
+            byte[] payload = Base64.getUrlDecoder().decode(encodedSession);
+            BearerSession session = objectMapper.readValue(payload, BearerSession.class);
+            return interfaceAssembler.toWebActor(session);
+        } catch (BizException exception) {
+            throw exception;
+        } catch (RuntimeException exception) {
+            throw new BizException(AuthErrorCode.AUTH_SESSION_INVALID);
+        }
     }
 
     private void writeError(HttpServletResponse response, ProjectException e) throws IOException {

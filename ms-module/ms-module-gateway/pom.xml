@@ -10,7 +10,7 @@
     </parent>
 
     <artifactId>ms-module-gateway</artifactId>
-    <name>MathStreak Gateway Module</name>
+    <name>ms-module-gateway</name>
     <description>Gateway service for MathStreak</description>
 
     <dependencies>
@@ -42,7 +42,6 @@
         <dependency>
             <groupId>com.tngtech.archunit</groupId>
             <artifactId>archunit-junit5</artifactId>
-            <version>1.4.1</version>
             <scope>test</scope>
         </dependency>
 

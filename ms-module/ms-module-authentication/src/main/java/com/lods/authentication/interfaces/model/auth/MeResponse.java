@@ -1,12 +1,15 @@
 package com.lods.authentication.interfaces.model.auth;
 
 import lombok.Data;
+import tools.jackson.databind.annotation.JsonSerialize;
+import tools.jackson.databind.ser.std.ToStringSerializer;
 
 import java.util.List;
 
 @Data
 public class MeResponse {
 
+    @JsonSerialize(using = ToStringSerializer.class)
     private Long id;
     private String nickname;
     private String roleCode;

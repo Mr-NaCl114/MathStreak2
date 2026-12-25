@@ -21,6 +21,17 @@ public class ProjectException extends RuntimeException {
         this.errorCode = errorCode;
     }
 
+    public static ProjectException of(ProjectErrorCode errorCode, Object... arguments) {
+        return new ProjectException(errorCode, arguments);
+    }
+
+    public static ProjectException of(
+            ProjectErrorCode errorCode,
+            Throwable cause,
+            Object... arguments) {
+        return new ProjectException(errorCode, cause, arguments);
+    }
+
     public String getCode() {
         return errorCode.code();
     }

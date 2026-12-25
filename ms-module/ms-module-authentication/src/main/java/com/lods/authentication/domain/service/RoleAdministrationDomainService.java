@@ -1,9 +1,11 @@
 package com.lods.authentication.domain.service;
 
-import com.lods.authentication.domain.model.role.RoleStatus;
 import com.lods.authentication.domain.exception.AuthErrorCode;
 import com.lods.authentication.domain.exception.BizException;
 import com.lods.authentication.domain.model.role.AuthRole;
+import com.lods.authentication.domain.model.role.RoleStatus;
+import com.lods.authentication.domain.model.token.RevokeReason;
+import com.lods.authentication.domain.model.token.SubjectType;
 import com.lods.authentication.domain.model.user.AuthUser;
 import lombok.AllArgsConstructor;
 import lombok.Data;
@@ -12,6 +14,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -29,6 +32,7 @@ public class RoleAdministrationDomainService {
     private final RoleDomainService roleService;
     private final UserDomainService userService;
     private final RolePermissionDomainService rolePermissionService;
+    private final TokenDomainService tokenService;
 
     public AuthRole createRole(CreateRoleCommand command) {
         String roleCode = requireCode(command.getRoleCode());
@@ -120,6 +124,9 @@ public class RoleAdministrationDomainService {
         user.setRoleCode(role.getRoleCode());
         user.setPermissionVersion(user.getPermissionVersion() + 1);
         userService.update(user);
+        tokenService.revokeAccessBySubject(new TokenDomainService.RevokeSubjectCommand(
+                SubjectType.USER, user.getId(), RevokeReason.ROLE_CHANGED,
+                LocalDateTime.now(ZoneOffset.UTC)));
         return new AssignRoleResult(user.getId(), user.getUsername(),
                 previousRole, role.getRoleCode());
     }

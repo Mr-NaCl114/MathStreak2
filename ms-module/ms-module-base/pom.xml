@@ -10,7 +10,7 @@
     </parent>
 
     <artifactId>ms-module-base</artifactId>
-    <name>MathStreak Base Module</name>
+    <name>ms-module-base</name>
     <description>Base service for MathStreak</description>
 
     <dependencies>

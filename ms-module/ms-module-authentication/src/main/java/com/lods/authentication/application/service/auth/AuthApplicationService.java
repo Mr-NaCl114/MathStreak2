@@ -1,43 +1,32 @@
 package com.lods.authentication.application.service.auth;
 
 import com.lods.authentication.application.assembler.DomainAssembler;
-import com.lods.authentication.application.model.auth.Actor;
-import com.lods.authentication.application.model.auth.AuthPolicy;
-import com.lods.authentication.application.model.auth.IssuedTokensResult;
-import com.lods.authentication.application.model.auth.PageResult;
-import com.lods.authentication.application.model.auth.RoleResult;
-import com.lods.authentication.application.model.auth.SecurityLogData;
-import com.lods.authentication.application.model.auth.TokenResult;
-import com.lods.authentication.application.model.auth.UserSnapshot;
+import com.lods.authentication.application.model.auth.*;
+import com.lods.authentication.application.model.session.SessionResult;
 import com.lods.authentication.application.port.AuthenticationPort;
-import com.lods.authentication.domain.model.token.ClientType;
-import com.lods.authentication.domain.model.guest.GuestStatus;
-import com.lods.authentication.domain.model.token.RevokeReason;
-import com.lods.authentication.domain.model.audit.SecurityLogEventType;
-import com.lods.authentication.domain.model.audit.SecurityLogResult;
-import com.lods.authentication.domain.model.token.SubjectType;
-import com.lods.authentication.domain.model.token.TokenType;
-import com.lods.authentication.domain.model.token.TokenStatus;
+import com.lods.authentication.application.service.session.SessionApplicationService;
 import com.lods.authentication.domain.exception.AuthErrorCode;
 import com.lods.authentication.domain.exception.BizException;
-import com.lods.authentication.domain.model.role.AuthRole;
+import com.lods.authentication.domain.model.audit.SecurityLogEventType;
+import com.lods.authentication.domain.model.audit.SecurityLogResult;
 import com.lods.authentication.domain.model.guest.GuestIdentity;
-import com.lods.authentication.domain.service.GuestDomainService;
-import com.lods.authentication.domain.service.PermissionGrantDomainService;
-import com.lods.authentication.domain.service.RefreshTokenDomainService;
-import com.lods.authentication.domain.service.RoleDomainService;
-import com.lods.authentication.domain.service.SecurityLogDomainService;
-import com.lods.authentication.domain.service.TokenDomainService;
-import com.lods.authentication.domain.service.UserAuthenticationDomainService;
-import lombok.AllArgsConstructor;
-import lombok.Builder;
-import lombok.Data;
-import lombok.NoArgsConstructor;
-import lombok.RequiredArgsConstructor;
+import com.lods.authentication.domain.model.guest.GuestStatus;
+import com.lods.authentication.domain.model.role.AuthRole;
+import com.lods.authentication.domain.model.token.*;
+import com.lods.authentication.domain.port.BearerSessionCache;
+import com.lods.authentication.domain.service.*;
+import com.lods.types.auth.BearerSession;
+import com.lods.types.error.ProjectException;
+import lombok.*;
+import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.HashSet;
@@ -47,10 +36,11 @@ import java.util.UUID;
 
 /**
  * 认证用例编排：组装应用命令、编排 domain 原子操作、收集结果并保持事务边界。
- * 核心跳转：AuthController/InternalAuthController -> {@link AuthApplicationService} -> domain services。
+ * 核心跳转：AuthController -> {@link AuthApplicationService} -> domain services。
  */
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class AuthApplicationService {
 
     private static final String GUEST_ROLE_CODE = "GUEST";
@@ -64,6 +54,8 @@ public class AuthApplicationService {
     private final UserAuthenticationDomainService authenticationService;
     private final RefreshTokenDomainService refreshTokenService;
     private final AuthenticationPort authenticationPort;
+    private final BearerSessionCache bearerSessionCache;
+    private final SessionApplicationService sessionService;
     private final DomainAssembler domainAssembler;
 
     /** 游客初始化：创建临时身份并签发令牌。 */
@@ -74,9 +66,10 @@ public class AuthApplicationService {
         GuestIdentity guest = guestService.create(domainAssembler.toDomain(
                 new GuestWrite(UUID.randomUUID().toString(), GuestStatus.ACTIVE,
                         now, now, now.plus(policy.getGuestTokenTtl()), now, now, 0)));
-        return issueTokens(new IssueTokensCommand(SubjectType.GUEST, guest.getId(),
+        return publishBearerSession(issueTokens(new IssueTokensCommand(
+                SubjectType.GUEST, guest.getId(),
                 GUEST_ROLE_CODE, 0, null, null, policy.getGuestTokenTtl(),
-                command.getClientIp(), command.getUserAgent(), policy));
+                command.getClientIp(), command.getUserAgent(), policy)));
     }
 
     /** 账号登录：domain 处理锁定与凭证规则，application 负责审计和令牌签发。 */
@@ -96,16 +89,17 @@ public class AuthApplicationService {
         }
 
         writeLog(loginSuccessLog(account.getUser(), command, now));
-        return issueTokens(new IssueTokensCommand(SubjectType.USER, account.getUser().getId(),
+        return publishBearerSession(issueTokens(new IssueTokensCommand(
+                SubjectType.USER, account.getUser().getId(),
                 account.getUser().getRoleCode(), account.getUser().getPermissionVersion(),
                 null, null, policy.getRefreshTokenTtl(), command.getClientIp(),
-                command.getUserAgent(), policy));
+                command.getUserAgent(), policy)));
     }
 
     /** 刷新令牌轮换：domain 校验和消费旧令牌，application 签发后继令牌。 */
-    @Transactional
+    @Transactional(noRollbackFor = BizException.class)
     public IssuedTokensResult refresh(RefreshCommand command) {
-        if (command.getRefreshToken() == null || command.getRefreshToken().isBlank()) {
+        if (StringUtils.isBlank(command.getRefreshToken())) {
             throw new BizException(AuthErrorCode.AUTH_REFRESH_TOKEN_REQUIRED);
         }
         AuthPolicy policy = authenticationPort.policy();
@@ -114,15 +108,20 @@ public class AuthApplicationService {
                 domainAssembler.toDomain(new RefreshInput(
                         authenticationPort.hashToken(command.getRefreshToken()), now))));
 
-        IssuedTokensResult issued = issueTokens(new IssueTokensCommand(
+        String familyId = context.getCurrent().getFamilyId();
+        if (StringUtils.isNotBlank(familyId)) {
+            tokenService.revokeAccessByFamily(new TokenDomainService.RevokeAccessFamilyCommand(
+                    familyId, RevokeReason.REFRESH_ROTATED, now));
+        }
+        IssuedTokenBundle issued = issueTokens(new IssueTokensCommand(
                 context.getCurrent().getSubjectType(), context.getCurrent().getSubjectId(),
                 context.getRoleCode(), context.getPermissionVersion(),
-                context.getCurrent().getFamilyId(), context.getCurrent().getId(),
+                familyId, context.getCurrent().getId(),
                 policy.getRefreshTokenTtl(), command.getClientIp(),
                 command.getUserAgent(), policy));
         tokenService.markReplaced(new TokenDomainService.MarkReplacedCommand(
-                context.getCurrent().getId(), issued.getRefreshTokenId()));
-        return issued;
+                context.getCurrent().getId(), issued.getResult().getRefreshTokenId()));
+        return publishBearerSession(issued);
     }
 
     /** 登出：撤销当前访问令牌与全部有效刷新令牌。 */
@@ -186,14 +185,16 @@ public class AuthApplicationService {
         return new WsTicketResult(ticket, policy.getWsTicketTtl().getSeconds());
     }
 
-    private IssuedTokensResult issueTokens(IssueTokensCommand command) {
+    private IssuedTokenBundle issueTokens(IssueTokensCommand command) {
         LocalDateTime now = utcNow();
         String accessToken = authenticationPort.issueOpaqueToken();
         String accessJti = UUID.randomUUID().toString();
-        tokenService.create(domainAssembler.toDomain(new TokenWrite(
+        String familyId = StringUtils.isNotBlank(command.getFamilyId())
+                ? command.getFamilyId() : UUID.randomUUID().toString();
+        AuthToken access = tokenService.create(domainAssembler.toDomain(new TokenWrite(
                 null, TokenType.ACCESS, accessJti, authenticationPort.hashToken(accessToken),
                 command.getSubjectType(), command.getSubjectId(), command.getRoleCode(),
-                command.getPermissionVersion(), null, null, null, null, ClientType.WEB,
+                command.getPermissionVersion(), familyId, null, null, null, ClientType.WEB,
                 command.getClientIp(), command.getUserAgent(), now,
                 now.plus(command.getPolicy().getAccessTokenTtl()), null, null, null, null,
                 TokenStatus.ACTIVE)));
@@ -205,16 +206,59 @@ public class AuthApplicationService {
                         authenticationPort.hashToken(rawRefresh), command.getSubjectType(),
                         command.getSubjectId(), command.getRoleCode(),
                         command.getPermissionVersion(),
-                        command.getFamilyId() == null
-                                ? UUID.randomUUID().toString() : command.getFamilyId(),
+                        familyId,
                         command.getParentId(), null, null, ClientType.WEB,
                         command.getClientIp(), command.getUserAgent(), now,
                         now.plus(command.getRefreshTtl()), null, null, null, null,
                         TokenStatus.ACTIVE))));
-
-        return new IssuedTokensResult(accessToken, rawRefresh,
+        IssuedTokensResult result = new IssuedTokensResult(accessToken, rawRefresh,
                 command.getPolicy().getAccessTokenTtl().getSeconds(), refresh.getId(),
                 command.getRefreshTtl());
+        return new IssuedTokenBundle(accessToken, access, result);
+    }
+
+    private IssuedTokensResult publishBearerSession(IssuedTokenBundle issued) {
+        SessionResult session;
+        try {
+            session = sessionService.verify(
+                    new SessionApplicationService.AccessTokenCommand(issued.getRawAccessToken()));
+        } catch (BizException exception) {
+            throw ProjectException.of(exception.getErrorCode(), exception);
+        }
+        long expiresAtEpochSecond = issued.getAccess().getExpiresAt()
+                .toEpochSecond(ZoneOffset.UTC);
+        long ttlSeconds = expiresAtEpochSecond - Instant.now().getEpochSecond();
+        if (ttlSeconds <= 0) {
+            throw ProjectException.of(AuthErrorCode.AUTH_SESSION_EXPIRED);
+        }
+        String tokenHash = issued.getAccess().getTokenHash();
+        bearerSessionCache.put(BearerSession.builder()
+                .subjectId(session.getSubjectId())
+                .subjectType(session.getSubjectType().name())
+                .roleCode(session.getRoleCode())
+                .permissionVersion(session.getPermissionVersion())
+                .jti(session.getJti())
+                .displayName(session.getDisplayName())
+                .permissions(session.getPermissions())
+                .expiresAtEpochSecond(expiresAtEpochSecond)
+                .tokenHash(tokenHash)
+                .build(), Duration.ofSeconds(ttlSeconds));
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCompletion(int status) {
+                    if (status == STATUS_COMMITTED) {
+                        return;
+                    }
+                    try {
+                        bearerSessionCache.delete(tokenHash);
+                    } catch (RuntimeException exception) {
+                        log.error("Bearer 会话回滚清理失败", exception);
+                    }
+                }
+            });
+        }
+        return issued.getResult();
     }
 
     private List<PageResult> currentPages(Actor actor) {
@@ -476,4 +520,15 @@ public class AuthApplicationService {
         private String userAgent;
         private AuthPolicy policy;
     }
+
+    @Data
+    @NoArgsConstructor
+    @AllArgsConstructor
+    private static class IssuedTokenBundle {
+
+        private String rawAccessToken;
+        private AuthToken access;
+        private IssuedTokensResult result;
+    }
+
 }

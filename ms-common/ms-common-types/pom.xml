@@ -10,7 +10,7 @@
     </parent>
 
     <artifactId>ms-common-types</artifactId>
-    <name>MathStreak Common Types</name>
+    <name>ms-common-types</name>
     <description>Shared type definitions for MathStreak</description>
 
     <dependencies>
@@ -18,6 +18,11 @@
             <groupId>org.projectlombok</groupId>
             <artifactId>lombok</artifactId>
             <optional>true</optional>
+        </dependency>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
         </dependency>
     </dependencies>
 

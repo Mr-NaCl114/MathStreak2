@@ -10,7 +10,7 @@
     </parent>
 
     <artifactId>ms-module-authentication</artifactId>
-    <name>MathStreak Authentication Module</name>
+    <name>ms-module-authentication</name>
     <description>Authentication service for MathStreak</description>
 
     <dependencies>
@@ -85,9 +85,12 @@
             <artifactId>mapstruct</artifactId>
         </dependency>
         <dependency>
+            <groupId>org.apache.commons</groupId>
+            <artifactId>commons-lang3</artifactId>
+        </dependency>
+        <dependency>
             <groupId>com.tngtech.archunit</groupId>
             <artifactId>archunit-junit5</artifactId>
-            <version>1.4.1</version>
             <scope>test</scope>
         </dependency>
     </dependencies>

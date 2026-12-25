@@ -1,13 +1,16 @@
 package com.lods.authentication.domain.service;
 
-import com.lods.authentication.domain.model.role.AuthRole;
 import com.lods.authentication.domain.model.permission.RolePermissionSnapshot;
+import com.lods.authentication.domain.model.role.AuthRole;
+import com.lods.authentication.domain.model.token.RevokeReason;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -23,6 +26,7 @@ public class RolePermissionAdministrationDomainService {
     private final RoleDomainService roleService;
     private final PermissionPointDomainService permissionPointService;
     private final RolePermissionDomainService rolePermissionService;
+    private final TokenDomainService tokenService;
 
     public RolePermissionSnapshot getRolePermissions(String roleCode) {
         roleService.requireByCode(roleCode);
@@ -41,6 +45,9 @@ public class RolePermissionAdministrationDomainService {
         rolePermissionService.replaceOwn(new RolePermissionDomainService.ReplaceCommand(
                 command.getRoleCode(), distinct));
         rolePermissionService.bumpPermissionVersionByRole(command.getRoleCode());
+        tokenService.revokeAccessByRole(new TokenDomainService.RevokeAccessRoleCommand(
+                command.getRoleCode(), RevokeReason.PERMISSION_CHANGED,
+                LocalDateTime.now(ZoneOffset.UTC)));
         return new UpdateRolePermissionsResult(role, distinct.size());
     }
 

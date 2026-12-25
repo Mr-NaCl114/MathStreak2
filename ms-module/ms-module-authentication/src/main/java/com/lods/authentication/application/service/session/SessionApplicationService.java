@@ -19,7 +19,7 @@ import java.time.ZoneOffset;
 
 /**
  * 会话校验用例编排：令牌摘要转换、domain 验证与结果转换。
- * 核心跳转：AuthenticationFilter/InternalAuthController -> {@link SessionApplicationService} -> SessionVerificationDomainService。
+ * 核心跳转：AuthApplicationService -> {@link SessionApplicationService} -> SessionVerificationDomainService。
  */
 @Service
 @RequiredArgsConstructor

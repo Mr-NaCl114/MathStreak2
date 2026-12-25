@@ -11,7 +11,7 @@
 
     <artifactId>ms-common</artifactId>
     <packaging>pom</packaging>
-    <name>MathStreak Common</name>
+    <name>ms-common</name>
     <description>Shared libraries for MathStreak</description>
 
     <modules>

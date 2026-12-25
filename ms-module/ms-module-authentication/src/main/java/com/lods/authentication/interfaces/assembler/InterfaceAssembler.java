@@ -1,42 +1,30 @@
 package com.lods.authentication.interfaces.assembler;
 
+import com.lods.authentication.application.model.auth.Actor;
+import com.lods.authentication.application.model.auth.IssuedTokensResult;
+import com.lods.authentication.application.model.auth.PageResult;
+import com.lods.authentication.application.model.auth.RoleResult;
+import com.lods.authentication.application.model.permission.*;
+import com.lods.authentication.application.model.session.SessionResult;
+import com.lods.authentication.application.model.system.AuthProbeResult;
+import com.lods.authentication.application.model.system.PingResult;
+import com.lods.authentication.application.model.system.ProbeDetail;
 import com.lods.authentication.application.service.auth.AuthApplicationService;
 import com.lods.authentication.application.service.permission.PermissionAdminService;
 import com.lods.authentication.application.service.session.SessionApplicationService;
-import com.lods.authentication.application.model.auth.Actor;
-import com.lods.authentication.application.model.system.AuthProbeResult;
-import com.lods.authentication.application.model.auth.IssuedTokensResult;
-import com.lods.authentication.application.model.auth.PageResult;
-import com.lods.authentication.application.model.permission.PermissionResult;
-import com.lods.authentication.application.model.system.PingResult;
-import com.lods.authentication.application.model.system.ProbeDetail;
-import com.lods.authentication.application.model.permission.RolePermissionResult;
-import com.lods.authentication.application.model.auth.RoleResult;
-import com.lods.authentication.application.model.session.SessionResult;
-import com.lods.authentication.application.model.permission.UserPageResult;
-import com.lods.authentication.application.model.permission.UserPermissionResult;
-import com.lods.authentication.application.model.permission.UserSummaryResult;
-import com.lods.authentication.interfaces.model.auth.AuthInputs;
-import com.lods.authentication.interfaces.model.permission.PermissionInputs;
-import com.lods.authentication.interfaces.model.auth.IntrospectResponse;
-import com.lods.authentication.interfaces.model.auth.MeResponse;
-import com.lods.authentication.interfaces.model.auth.PageResponse;
-import com.lods.authentication.interfaces.model.permission.PermissionResponse;
-import com.lods.authentication.interfaces.model.permission.RolePermissionResponse;
-import com.lods.authentication.interfaces.model.permission.RoleResponse;
-import com.lods.authentication.interfaces.model.auth.TokenResponse;
-import com.lods.authentication.interfaces.model.permission.UserPageResponse;
-import com.lods.authentication.interfaces.model.permission.UserPermissionResponse;
-import com.lods.authentication.interfaces.model.permission.UserSummaryResponse;
-import com.lods.authentication.interfaces.model.auth.WsTicketResponse;
-import com.lods.authentication.interfaces.model.auth.WebActor;
+import com.lods.authentication.domain.exception.AuthErrorCode;
+import com.lods.authentication.domain.exception.BizException;
+import com.lods.authentication.domain.model.token.SubjectType;
+import com.lods.authentication.interfaces.model.auth.*;
+import com.lods.authentication.interfaces.model.permission.*;
+import com.lods.types.auth.BearerSession;
+import org.apache.commons.lang3.ObjectUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
 import org.mapstruct.ReportingPolicy;
 
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
+import java.util.*;
 
 /**
  * 接口层 DTO/请求上下文与 application 值对象的隐式转换。
@@ -48,6 +36,29 @@ public interface InterfaceAssembler {
     Actor toActor(WebActor source);
 
     WebActor toWebActor(SessionResult source);
+
+    default WebActor toWebActor(BearerSession source) {
+        if (ObjectUtils.isEmpty(source)
+                || !ObjectUtils.allNotNull(
+                        source.getSubjectId(), source.getPermissionVersion())
+                || StringUtils.isBlank(source.getSubjectType())
+                || StringUtils.isBlank(source.getRoleCode())
+                || StringUtils.isBlank(source.getJti())) {
+            throw new BizException(AuthErrorCode.AUTH_SESSION_INVALID);
+        }
+        SubjectType subjectType;
+        try {
+            subjectType = SubjectType.valueOf(source.getSubjectType());
+        } catch (IllegalArgumentException exception) {
+            throw new BizException(AuthErrorCode.AUTH_SESSION_INVALID);
+        }
+        Set<String> permissions = ObjectUtils.isEmpty(source.getPermissions())
+                ? Set.of()
+                : Set.copyOf(new LinkedHashSet<>(source.getPermissions()));
+        return new WebActor(source.getSubjectId(), subjectType, source.getRoleCode(),
+                source.getPermissionVersion(), source.getJti(), source.getDisplayName(),
+                permissions);
+    }
 
     AuthApplicationService.GuestCommand toCommand(AuthInputs.Guest source);
 
@@ -122,8 +133,6 @@ public interface InterfaceAssembler {
     UserPermissionResponse toResponse(UserPermissionResult source);
 
     List<UserPermissionResponse> toUserPermissionResponses(List<UserPermissionResult> source);
-
-    IntrospectResponse toIntrospectResponse(SessionResult source);
 
     default Map<String, Object> toPingResponse(PingResult result) {
         Map<String, Object> body = new LinkedHashMap<>();

@@ -11,7 +11,7 @@
 
     <artifactId>ms-module</artifactId>
     <packaging>pom</packaging>
-    <name>MathStreak Modules</name>
+    <name>ms-module</name>
     <description>Business services for MathStreak</description>
 
     <modules>

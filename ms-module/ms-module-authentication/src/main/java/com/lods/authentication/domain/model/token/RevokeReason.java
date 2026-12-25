@@ -4,5 +4,8 @@ package com.lods.authentication.domain.model.token;
 public enum RevokeReason {
     LOGOUT,
     ROLE_CHANGED,
-    REUSE_DETECTED
+    REUSE_DETECTED,
+    REFRESH_ROTATED,
+    PERMISSION_CHANGED,
+    ACCOUNT_UNAVAILABLE
 }

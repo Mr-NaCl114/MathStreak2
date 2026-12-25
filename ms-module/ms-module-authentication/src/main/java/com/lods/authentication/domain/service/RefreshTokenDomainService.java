@@ -1,15 +1,11 @@
 package com.lods.authentication.domain.service;
 
-import com.lods.authentication.domain.model.token.RevokeReason;
-import com.lods.authentication.domain.model.token.SubjectType;
-import com.lods.authentication.domain.model.token.TokenStatus;
-import com.lods.authentication.domain.model.token.TokenType;
-import com.lods.authentication.domain.model.user.UserStatus;
 import com.lods.authentication.domain.exception.AuthErrorCode;
 import com.lods.authentication.domain.exception.BizException;
-import com.lods.authentication.domain.model.token.AuthToken;
-import com.lods.authentication.domain.model.user.AuthUser;
 import com.lods.authentication.domain.model.guest.GuestIdentity;
+import com.lods.authentication.domain.model.token.*;
+import com.lods.authentication.domain.model.user.AuthUser;
+import com.lods.authentication.domain.model.user.UserStatus;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -54,6 +50,7 @@ public class RefreshTokenDomainService {
         if (current.getSubjectType() == SubjectType.USER) {
             AuthUser user = userService.findById(current.getSubjectId());
             if (user == null || user.getStatus() != UserStatus.ACTIVE) {
+                invalidateSubject(SubjectType.USER, current.getSubjectId(), command.getNow());
                 throw new BizException(AuthErrorCode.AUTH_ACCOUNT_UNAVAILABLE);
             }
             roleCode = user.getRoleCode();
@@ -62,6 +59,7 @@ public class RefreshTokenDomainService {
             GuestIdentity guest = guestService.findById(current.getSubjectId());
             if (!guestService.isUsable(
                     new GuestDomainService.UsabilityCommand(guest, command.getNow()))) {
+                invalidateSubject(SubjectType.GUEST, current.getSubjectId(), command.getNow());
                 throw new BizException(AuthErrorCode.AUTH_GUEST_INVALID);
             }
             roleCode = GUEST_ROLE_CODE;
@@ -79,6 +77,15 @@ public class RefreshTokenDomainService {
     private void revokeFamily(String familyId, LocalDateTime now) {
         tokenService.revokeFamily(new TokenDomainService.RevokeFamilyCommand(
                 familyId, RevokeReason.REUSE_DETECTED, now));
+    }
+
+    private void invalidateSubject(SubjectType subjectType, Long subjectId,
+                                   LocalDateTime now) {
+        TokenDomainService.RevokeSubjectCommand command =
+                new TokenDomainService.RevokeSubjectCommand(
+                        subjectType, subjectId, RevokeReason.ACCOUNT_UNAVAILABLE, now);
+        tokenService.revokeAccessBySubject(command);
+        tokenService.revokeRefreshBySubject(command);
     }
 
     @Data

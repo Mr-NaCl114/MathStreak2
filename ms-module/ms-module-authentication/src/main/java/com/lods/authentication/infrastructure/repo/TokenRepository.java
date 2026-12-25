@@ -2,22 +2,17 @@ package com.lods.authentication.infrastructure.repo;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
-import com.lods.authentication.domain.model.token.RevokeReason;
 import com.lods.authentication.domain.model.token.SubjectType;
 import com.lods.authentication.domain.model.token.TokenStatus;
 import com.lods.authentication.domain.model.token.TokenType;
 import com.lods.authentication.infrastructure.assembler.RepoModelAssembler;
-import com.lods.authentication.infrastructure.model.token.TokenLookupCriteria;
-import com.lods.authentication.infrastructure.model.token.TokenMarkUsedCriteria;
-import com.lods.authentication.infrastructure.model.token.TokenReplaceCriteria;
-import com.lods.authentication.infrastructure.model.token.TokenRevokeAccessCriteria;
-import com.lods.authentication.infrastructure.model.token.TokenRevokeFamilyCriteria;
-import com.lods.authentication.infrastructure.model.token.TokenRevokeSubjectCriteria;
+import com.lods.authentication.infrastructure.model.token.*;
 import com.lods.authentication.infrastructure.repo.mapper.AuthTokenMapper;
-import com.lods.authentication.infrastructure.model.token.AuthTokenRecord;
-import com.lods.authentication.infrastructure.model.token.AuthTokenRow;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Repository;
+
+import java.util.List;
+import java.util.Objects;
 
 /**
  * 统一令牌仓储适配器。
@@ -56,6 +51,28 @@ public class TokenRepository {
                 .set(AuthTokenRow::getUsedAt, criteria.getUsedAt())) == 1;
     }
 
+    public List<String> findActiveAccessTokenHashesByJti(String jti) {
+        return findActiveAccessTokenHashes(new LambdaQueryWrapper<AuthTokenRow>()
+                .eq(AuthTokenRow::getJti, jti));
+    }
+
+    public List<String> findActiveAccessTokenHashesByFamily(String familyId) {
+        return findActiveAccessTokenHashes(new LambdaQueryWrapper<AuthTokenRow>()
+                .eq(AuthTokenRow::getFamilyId, familyId));
+    }
+
+    public List<String> findActiveAccessTokenHashesBySubject(SubjectType subjectType,
+                                                              Long subjectId) {
+        return findActiveAccessTokenHashes(new LambdaQueryWrapper<AuthTokenRow>()
+                .eq(AuthTokenRow::getSubjectType, subjectType)
+                .eq(AuthTokenRow::getSubjectId, subjectId));
+    }
+
+    public List<String> findActiveAccessTokenHashesByRole(String roleCode) {
+        return findActiveAccessTokenHashes(new LambdaQueryWrapper<AuthTokenRow>()
+                .eq(AuthTokenRow::getRoleCode, roleCode));
+    }
+
     public void markReplaced(TokenReplaceCriteria criteria) {
         mapper.update(null, new LambdaUpdateWrapper<AuthTokenRow>()
                 .eq(AuthTokenRow::getId, criteria.getId())
@@ -66,6 +83,37 @@ public class TokenRepository {
         mapper.update(null, new LambdaUpdateWrapper<AuthTokenRow>()
                 .eq(AuthTokenRow::getJti, criteria.getJti())
                 .eq(AuthTokenRow::getTokenType, TokenType.ACCESS)
+                .set(AuthTokenRow::getStatus, TokenStatus.REVOKED)
+                .set(AuthTokenRow::getRevokedAt, criteria.getRevokedAt())
+                .set(AuthTokenRow::getRevokeReason, criteria.getReason()));
+    }
+
+    public void revokeAccessByFamily(TokenRevokeAccessFamilyCriteria criteria) {
+        mapper.update(null, new LambdaUpdateWrapper<AuthTokenRow>()
+                .eq(AuthTokenRow::getFamilyId, criteria.getFamilyId())
+                .eq(AuthTokenRow::getTokenType, TokenType.ACCESS)
+                .eq(AuthTokenRow::getStatus, TokenStatus.ACTIVE)
+                .set(AuthTokenRow::getStatus, TokenStatus.REVOKED)
+                .set(AuthTokenRow::getRevokedAt, criteria.getRevokedAt())
+                .set(AuthTokenRow::getRevokeReason, criteria.getReason()));
+    }
+
+    public void revokeAccessBySubject(TokenRevokeSubjectCriteria criteria) {
+        mapper.update(null, new LambdaUpdateWrapper<AuthTokenRow>()
+                .eq(AuthTokenRow::getSubjectType, criteria.getSubjectType())
+                .eq(AuthTokenRow::getSubjectId, criteria.getSubjectId())
+                .eq(AuthTokenRow::getTokenType, TokenType.ACCESS)
+                .eq(AuthTokenRow::getStatus, TokenStatus.ACTIVE)
+                .set(AuthTokenRow::getStatus, TokenStatus.REVOKED)
+                .set(AuthTokenRow::getRevokedAt, criteria.getRevokedAt())
+                .set(AuthTokenRow::getRevokeReason, criteria.getReason()));
+    }
+
+    public void revokeAccessByRole(TokenRevokeAccessRoleCriteria criteria) {
+        mapper.update(null, new LambdaUpdateWrapper<AuthTokenRow>()
+                .eq(AuthTokenRow::getRoleCode, criteria.getRoleCode())
+                .eq(AuthTokenRow::getTokenType, TokenType.ACCESS)
+                .eq(AuthTokenRow::getStatus, TokenStatus.ACTIVE)
                 .set(AuthTokenRow::getStatus, TokenStatus.REVOKED)
                 .set(AuthTokenRow::getRevokedAt, criteria.getRevokedAt())
                 .set(AuthTokenRow::getRevokeReason, criteria.getReason()));
@@ -91,4 +139,15 @@ public class TokenRepository {
                 .set(AuthTokenRow::getRevokeReason, criteria.getReason()));
     }
 
+    private List<String> findActiveAccessTokenHashes(LambdaQueryWrapper<AuthTokenRow> query) {
+        return mapper.selectList(query
+                        .select(AuthTokenRow::getTokenHash)
+                        .eq(AuthTokenRow::getTokenType, TokenType.ACCESS)
+                        .eq(AuthTokenRow::getStatus, TokenStatus.ACTIVE))
+                .stream()
+                .map(AuthTokenRow::getTokenHash)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+    }
 }
