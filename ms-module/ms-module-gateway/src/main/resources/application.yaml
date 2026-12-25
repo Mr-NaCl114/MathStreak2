@@ -65,6 +65,21 @@ spring:
               predicates:
                 - Path=/api/base/**,/api/admin/settings/**
 
+            # SSE 任务事件流：仅该长连接路由关闭响应超时，避免全局 30 秒截断。
+            - id: ms-agent-sse
+              uri: lb://ms-module-agent
+              predicates:
+                - Path=/api/ai/runs/*/events
+              metadata:
+                # -1 关闭该路由的响应超时；建连仍受全局 connect-timeout 约束。
+                response-timeout: -1
+
+            # AI 能力普通请求路由
+            - id: ms-agent
+              uri: lb://ms-module-agent
+              predicates:
+                - Path=/api/ai/**
+
             - id: ms-draw
               uri: lb://ms-module-draw
               predicates:

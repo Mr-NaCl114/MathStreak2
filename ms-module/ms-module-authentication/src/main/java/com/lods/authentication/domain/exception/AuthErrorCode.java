@@ -18,6 +18,7 @@ public enum AuthErrorCode implements ProjectErrorCode {
     AUTH_ACCESS_TOKEN_REQUIRED("缺少访问令牌", 401),
     AUTH_SESSION_INVALID("会话无效或已失效", 401),
     AUTH_SESSION_EXPIRED("会话已过期", 401),
+    AUTH_SESSION_CACHE_UNAVAILABLE("会话缓存不可用", 503),
     AUTH_ACCOUNT_UNAVAILABLE("账户不可用", 401),
     AUTH_GUEST_INVALID("游客身份无效或已过期", 401),
     AUTH_UNAUTHENTICATED("未认证", 401),

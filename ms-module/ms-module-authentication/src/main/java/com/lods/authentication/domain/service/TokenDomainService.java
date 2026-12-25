@@ -1,24 +1,24 @@
 package com.lods.authentication.domain.service;
 
 import com.lods.authentication.domain.assembler.RepoAssembler;
+import com.lods.authentication.domain.exception.AuthErrorCode;
+import com.lods.authentication.domain.model.token.AuthToken;
 import com.lods.authentication.domain.model.token.RevokeReason;
 import com.lods.authentication.domain.model.token.SubjectType;
 import com.lods.authentication.domain.model.token.TokenType;
-import com.lods.authentication.domain.model.token.AuthToken;
+import com.lods.authentication.domain.port.BearerSessionCache;
+import com.lods.authentication.infrastructure.model.token.*;
 import com.lods.authentication.infrastructure.repo.TokenRepository;
-import com.lods.authentication.infrastructure.model.token.TokenLookupCriteria;
-import com.lods.authentication.infrastructure.model.token.TokenMarkUsedCriteria;
-import com.lods.authentication.infrastructure.model.token.TokenReplaceCriteria;
-import com.lods.authentication.infrastructure.model.token.TokenRevokeAccessCriteria;
-import com.lods.authentication.infrastructure.model.token.TokenRevokeFamilyCriteria;
-import com.lods.authentication.infrastructure.model.token.TokenRevokeSubjectCriteria;
+import com.lods.types.error.ProjectException;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 import lombok.RequiredArgsConstructor;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * 令牌（ACCESS / REFRESH / WS_TICKET）：本模块业务与令牌表操作。
@@ -30,6 +30,7 @@ public class TokenDomainService {
 
     private final TokenRepository tokenRepository;
     private final RepoAssembler repoAssembler;
+    private final BearerSessionCache bearerSessionCache;
 
     public AuthToken create(AuthToken token) {
         return repoAssembler.toModel(
@@ -57,8 +58,11 @@ public class TokenDomainService {
 
     /** 撤销指定访问令牌 */
     public void revokeAccess(RevokeAccessCommand command) {
+        List<String> tokenHashes = tokenRepository.findActiveAccessTokenHashesByJti(
+                command.getJti());
         tokenRepository.revokeAccess(new TokenRevokeAccessCriteria(
                 command.getJti(), command.getReason(), command.getNow()));
+        deleteBearerSessions(tokenHashes);
     }
 
     /** 撤销主体名下全部有效刷新令牌 */
@@ -68,10 +72,60 @@ public class TokenDomainService {
                 command.getReason(), command.getNow()));
     }
 
-    /** 撤销整个刷新令牌家族（检测到重放时使用） */
+    /** 刷新轮换时撤销该家族先前签发的访问令牌 */
+    public void revokeAccessByFamily(RevokeAccessFamilyCommand command) {
+        if (StringUtils.isBlank(command.getFamilyId())) {
+            return;
+        }
+        List<String> tokenHashes = tokenRepository.findActiveAccessTokenHashesByFamily(
+                command.getFamilyId());
+        tokenRepository.revokeAccessByFamily(new TokenRevokeAccessFamilyCriteria(
+                command.getFamilyId(), command.getReason(), command.getNow()));
+        deleteBearerSessions(tokenHashes);
+    }
+
+    /** 权限或账号状态变化时撤销主体名下全部有效访问令牌 */
+    public void revokeAccessBySubject(RevokeSubjectCommand command) {
+        List<String> tokenHashes = tokenRepository.findActiveAccessTokenHashesBySubject(
+                command.getSubjectType(), command.getSubjectId());
+        tokenRepository.revokeAccessBySubject(new TokenRevokeSubjectCriteria(
+                command.getSubjectType(), command.getSubjectId(),
+                command.getReason(), command.getNow()));
+        deleteBearerSessions(tokenHashes);
+    }
+
+    /** 角色权限变化时撤销该角色全部有效访问令牌 */
+    public void revokeAccessByRole(RevokeAccessRoleCommand command) {
+        List<String> tokenHashes = tokenRepository.findActiveAccessTokenHashesByRole(
+                command.getRoleCode());
+        tokenRepository.revokeAccessByRole(new TokenRevokeAccessRoleCriteria(
+                command.getRoleCode(), command.getReason(), command.getNow()));
+        deleteBearerSessions(tokenHashes);
+    }
+
+    /** 撤销整个令牌家族（检测到重放时使用） */
     public void revokeFamily(RevokeFamilyCommand command) {
+        if (StringUtils.isBlank(command.getFamilyId())) {
+            return;
+        }
+        List<String> tokenHashes = tokenRepository.findActiveAccessTokenHashesByFamily(
+                command.getFamilyId());
         tokenRepository.revokeFamily(new TokenRevokeFamilyCriteria(
                 command.getFamilyId(), command.getReason(), command.getNow()));
+        deleteBearerSessions(tokenHashes);
+    }
+
+    private void deleteBearerSessions(List<String> tokenHashes) {
+        if (tokenHashes.isEmpty()) {
+            return;
+        }
+        try {
+            bearerSessionCache.deleteAll(tokenHashes);
+        } catch (ProjectException exception) {
+            throw exception;
+        } catch (RuntimeException exception) {
+            throw ProjectException.of(AuthErrorCode.AUTH_SESSION_CACHE_UNAVAILABLE, exception);
+        }
     }
 
     @Data
@@ -118,6 +172,26 @@ public class TokenDomainService {
 
         private SubjectType subjectType;
         private Long subjectId;
+        private RevokeReason reason;
+        private LocalDateTime now;
+    }
+
+    @Data
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class RevokeAccessFamilyCommand {
+
+        private String familyId;
+        private RevokeReason reason;
+        private LocalDateTime now;
+    }
+
+    @Data
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class RevokeAccessRoleCommand {
+
+        private String roleCode;
         private RevokeReason reason;
         private LocalDateTime now;
     }

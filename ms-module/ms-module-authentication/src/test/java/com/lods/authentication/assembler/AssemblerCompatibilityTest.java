@@ -1,20 +1,17 @@
 package com.lods.authentication.assembler;
 
 import com.lods.authentication.application.assembler.DomainAssembler;
-import com.lods.authentication.application.model.session.SessionResult;
 import com.lods.authentication.domain.assembler.RepoAssembler;
+import com.lods.authentication.domain.model.permission.AuthPermission;
 import com.lods.authentication.domain.model.permission.PermissionType;
+import com.lods.authentication.domain.model.token.AuthToken;
 import com.lods.authentication.domain.model.token.SubjectType;
 import com.lods.authentication.domain.model.token.TokenStatus;
 import com.lods.authentication.domain.model.token.TokenType;
-import com.lods.authentication.domain.model.permission.AuthPermission;
-import com.lods.authentication.domain.model.token.AuthToken;
 import com.lods.authentication.infrastructure.assembler.RepoModelAssembler;
 import com.lods.authentication.infrastructure.model.permission.AuthPermissionRow;
-import com.lods.authentication.infrastructure.model.token.AuthTokenRow;
 import com.lods.authentication.interfaces.assembler.InterfaceAssembler;
 import com.lods.authentication.interfaces.model.auth.AuthInputs;
-import com.lods.authentication.interfaces.model.auth.IntrospectResponse;
 import com.lods.authentication.interfaces.model.auth.WebActor;
 import org.junit.jupiter.api.Test;
 import org.mapstruct.factory.Mappers;
@@ -82,22 +79,14 @@ class AssemblerCompatibilityTest {
     }
 
     @Test
-    void mapsWebInputsAndIntrospectionSnapshot() {
+    void mapsWebInputsWithoutLosingActorFields() {
         WebActor actor = new WebActor(7L, SubjectType.USER, "SYSTEM_ADMIN",
                 3, "jti", "管理员", Set.of("USER_VIEW"));
         AuthInputs.Authenticated input = new AuthInputs.Authenticated(actor);
 
         var command = interfaceAssembler.toMeQuery(input);
-        SessionResult session = new SessionResult();
-        session.setSubjectId(7L);
-        session.setSubjectType(SubjectType.USER);
-        session.setRoleCode("SYSTEM_ADMIN");
-        session.setPermissionVersion(3);
-        session.setPermissions(Set.of("USER_VIEW"));
-        IntrospectResponse response = interfaceAssembler.toIntrospectResponse(session);
 
         assertThat(command.getActor().getSubjectId()).isEqualTo(7L);
-        assertThat(response.getPermissions()).containsExactly("USER_VIEW");
         assertThat(interfaceAssembler.toActor(actor).getRoleCode()).isEqualTo("SYSTEM_ADMIN");
     }
 }

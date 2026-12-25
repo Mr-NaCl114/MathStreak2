@@ -1,9 +1,11 @@
 package com.lods.authentication.domain.service;
 
-import com.lods.authentication.domain.model.permission.GrantEffect;
-import com.lods.authentication.domain.model.permission.PermissionScopeType;
 import com.lods.authentication.domain.exception.AuthErrorCode;
 import com.lods.authentication.domain.exception.BizException;
+import com.lods.authentication.domain.model.permission.GrantEffect;
+import com.lods.authentication.domain.model.permission.PermissionScopeType;
+import com.lods.authentication.domain.model.token.RevokeReason;
+import com.lods.authentication.domain.model.token.SubjectType;
 import com.lods.authentication.domain.model.user.AuthUser;
 import com.lods.authentication.domain.model.user.UserPermission;
 import com.lods.authentication.domain.model.user.UserSummary;
@@ -30,6 +32,7 @@ public class UserPermissionAdministrationDomainService {
     private final UserDomainService userService;
     private final UserPermissionDomainService userPermissionService;
     private final PermissionPointDomainService permissionPointService;
+    private final TokenDomainService tokenService;
 
     public UserPageResult listUsers(ListUsersQuery query) {
         int safePage = Math.max(query.getPageNo(), 1);
@@ -90,6 +93,9 @@ public class UserPermissionAdministrationDomainService {
 
         user.setPermissionVersion(user.getPermissionVersion() + 1);
         userService.update(user);
+        tokenService.revokeAccessBySubject(new TokenDomainService.RevokeSubjectCommand(
+                SubjectType.USER, command.getUserId(), RevokeReason.PERMISSION_CHANGED,
+                command.getNow()));
         return new UpdateUserPermissionsResult(user, items);
     }
 
